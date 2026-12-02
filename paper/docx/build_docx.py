@@ -197,10 +197,10 @@ ABSTRACT = (
     "allow / always / reject permission prompt. Inference is organised as a "
     "four-tier provider-agnostic fallback chain: an OpenCode-hosted session "
     "tier, an OpenAI-compatible cloud tier, a local Ollama tier, and a "
-    "deterministic offline tier. Evaluation combines a 27-module automated "
+    "deterministic offline tier. Evaluation combines a 30-module automated "
     "test suite with three controlled failure injections (quota exhaustion, "
     "connection refused, network loss) and scheduled-task watchdog "
-    "telemetry. **Results:** All 27 test modules pass, covering queue "
+    "telemetry. **Results:** All 30 test modules pass, covering queue "
     "discipline, permission gating, drag-and-drop file sends, digest and "
     "news pipelines, weather caching, model probing, repository watching, "
     "media control, self-audit, screenshot galleries, and overlay mode "
@@ -269,7 +269,7 @@ I_A = [
     "assistant state, queue depth, and repository alerts without ever "
     "covering the user's work. This paper describes the architecture, the "
     "inference layer, the safety model, and an evaluation methodology "
-    "built on 27 automated test modules and controlled failure injection.",
+    "built on 30 automated test modules and controlled failure injection.",
 ]
 
 I_B = [
@@ -301,7 +301,7 @@ I_B = [
     "failure and log the failing tier and reason. R5 states that a "
     "scheduled watchdog must recover a dead host process within one "
     "scheduling interval, including after battery sleep. Each requirement "
-    "maps to at least one module in the 27-module test suite described in "
+    "maps to at least one module in the 30-module test suite described in "
     "Section II-A.",
 ]
 
@@ -333,7 +333,7 @@ I_C = [
     "per-vendor integration project.",
     "**(iv) A reliability layer with executable evidence.** A Windows "
     "scheduled-task watchdog with missed-run recovery, an append-only "
-    "debug log consumed by a self-audit tail reader, and a 27-module "
+    "debug log consumed by a self-audit tail reader, and a 30-module "
     "automated test suite used as the instrument for failure-injection "
     "evaluation complete the system.",
 ]
@@ -355,7 +355,7 @@ II_INTRO = (
 )
 
 II_A = [
-    "**Test suite.** Twenty-seven modules under `scripts/test-*.js`, each "
+    "**Test suite.** Thirty modules under `scripts/test-*.js`, each "
     "driving one subsystem through its public interface rather than "
     "through internal mocks. The modules group into five families. The "
     "*safety and gating* family (`queue`, `permission`, `drop`, `dnd`) "
@@ -366,9 +366,11 @@ II_A = [
     "transitions, hover expand, pin state, automatic dimming during "
     "detected full-screen applications, region selection, and the "
     "screenshot gallery. The *inference* family (`continue`, `actions`, "
-    "`modelprobe`, `modelradar`) verifies session continuation, action "
-    "dispatch, per-tier provider health probing, and model-availability "
-    "radar. The *services* family (`news`, `digest`, `brief`, `weather`, "
+    "`modelprobe`, `modelradar`, `tier2`, `tier3`, `tier4`) verifies "
+    "session continuation, action dispatch, per-tier provider health "
+    "probing, model-availability radar, and that each fallback tier "
+    "advances past its failure class while staying text-only. The "
+    "*services* family (`news`, `digest`, `brief`, `weather`, "
     "`ghwatch`) verifies Hacker-News and RSS parsing, digest-pack "
     "generation, briefing assembly, forecast fetching with offline cache "
     "reuse, and GitHub issue/PR/CI glow alerts. The *operations* family "
@@ -499,7 +501,7 @@ II_B = [
     "`StopIfGoingOnBatteries=false`, and `StartWhenAvailable=true`, so "
     "missed runs are recovered after sleep, shutdown-veto events, or "
     "process death. A self-audit reader tails the debug log for anomaly "
-    "patterns and surfaces them in the overlay, and the 27-module test "
+    "patterns and surfaces them in the overlay, and the 30-module test "
     "suite serves as the regression gate for every change: no merge is "
     "considered green unless all modules pass.",
 ]
@@ -514,18 +516,20 @@ III_INTRO = (
 )
 
 III_A = [
-    "The 27-module suite is the primary quantitative instrument. The "
-    "aggregate result of the current suite is **27/27 pass**, reported "
+    "The 30-module suite is the primary quantitative instrument. The "
+    "aggregate result of the current suite is **30/30 pass**, reported "
     "as the primary regression metric. By family, the safety and gating "
     "modules (8 modules) confirm that the queue never exceeds capacity "
     "eight, that no two actions execute concurrently, that every "
     "consequential action raises its permission prompt *before* "
     "execution, and that drag-and-drop and dropped-file events route "
-    "through the same gated channel. The inference modules (4) confirm "
+    "through the same gated channel. The inference modules (7) confirm "
     "that session continuation reuses the correct conversation handle, "
     "that action dispatch reaches the assistant runtime, that each "
-    "provider tier is probed for health, and that the model radar "
-    "reflects current availability.",
+    "provider tier is probed for health, that the model radar "
+    "reflects current availability, and that the four-tier fallback "
+    "chain advances past each failure class while remaining "
+    "text-only.",
     "The services modules (5) confirm that Hacker-News and RSS items "
     "parse into digest packs, that digests assemble in a stable order "
     "with the newest item first, that briefings render without missing "
@@ -587,7 +591,7 @@ III_C = [
     "the assistant within one minute without human intervention, and the "
     "debug log records the relaunch so the self-audit reader can "
     "distinguish watchdog recoveries from user-initiated starts. Across "
-    "the evaluation window the suite remained at 27/27 after each "
+    "the evaluation window the suite remained at 30/30 after each "
     "recovery, confirming that restart does not corrupt queue state, "
     "whitelist rules, or the persisted news digest.",
 ]
@@ -691,7 +695,7 @@ V_A = [
     "OpenAI-compatible cloud, local Ollama, deterministic offline \u2014 "
     "ensures the assistant answers under quota exhaustion, service "
     "outage, and total network loss.",
-    "Evaluation through 27 automated test modules and three failure "
+    "Evaluation through 30 automated test modules and three failure "
     "injections confirms continuous reply availability, safe "
     "one-at-a-time execution, and watchdog-bounded recovery: every "
     "prompt left the system with either a substantive reply or an "

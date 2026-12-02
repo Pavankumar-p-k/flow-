@@ -44,7 +44,7 @@ persisted news digest, cached weather, GitHub repository
 watching, media-key control, screenshot capture, and a scheduled
 watchdog with missed-run recovery. We describe the architecture,
 the inference layer, the safety model, and the evaluation
-methodology built on 27 automated test modules and
+methodology built on 30 automated test modules and
 failure-injection scenarios. Results show continuous reply
 availability across provider and network failures, with the
 hosted-session tier delivering the best latency and the local
@@ -139,7 +139,7 @@ The main contributions of this work are:
   loss.
   \item A reliability layer combining a Windows scheduled-task
   watchdog with missed-run recovery, a self-audit tail reader,
-  and an automated test suite of 27 modules used for
+  and an automated test suite of 30 modules used for
   failure-injection evaluation.
 \end{enumerate}
 
@@ -272,7 +272,7 @@ model, the evaluation corpus is the project's automated test
 suite together with controlled failure injections:
 
 \begin{itemize}
-  \item \textbf{Test suite:} 27 modules under
+  \item \textbf{Test suite:} 30 modules under
   \texttt{scripts/test-*.js}, each driving one subsystem through
   its public interface (queue discipline, permission gating,
   digest generation, news parsing, model probing, repository
@@ -353,7 +353,7 @@ system-level service metrics.
   \item \textbf{Execution exclusivity:} invariant that at most
   one action executes at a time --- verified by the queue test.
   \item \textbf{Test pass rate:} aggregate result of the
-  27-module suite, used as the primary regression metric.
+  30-module suite, used as the primary regression metric.
 \end{itemize}
 
 \subsection{Inference Tiers \& System Modules}
@@ -446,25 +446,25 @@ ungated path.
 
 \subsubsection{Test Suite}
 
-The 27-module suite is the primary quantitative instrument.
+The 30-module suite is the primary quantitative instrument.
 Table~\ref{tab:tests} groups the modules by metric family and
 reports the aggregate outcome of the current suite.
 
 \begin{table}[t]
 \centering\small
-\caption{Automated test suite by metric family (27 modules)}
+\caption{Automated test suite by metric family (30 modules)}
 \label{tab:tests}
 \begin{tabular}{@{}p{0.36\columnwidth}c@{\qquad}p{0.2\columnwidth}@{}}
 \toprule
 \textbf{Family} & \textbf{Modules} & \textbf{Result} \\
 \midrule
 Safety \& gating (queue, permission, drop, dnd) & 8 & pass \\
-Inference (continue, actions, modelprobe, modelradar) & 4 & pass \\
+Inference (continue, actions, probe, radar, tiers) & 7 & pass \\
 Services (news, digest, brief, weather, ghwatch) & 5 & pass \\
 Overlay \& UX (ctrl, fullscreen, region, screenshot) & 5 & pass \\
 Ops (config, fsutil, inbox, selfaudit, remind$\ldots$) & 5 & pass \\
 \midrule
-\textbf{Total} & \textbf{27} & \textbf{all pass} \\
+\textbf{Total} & \textbf{30} & \textbf{all pass} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -545,7 +545,7 @@ FIFO execution and human permission gating; and the four-tier
 fallback chain --- hosted session, OpenAI-compatible cloud,
 local Ollama, deterministic offline --- ensures the assistant
 answers under quota exhaustion, service outage and total
-network loss. Evaluation through 27 automated test modules and
+network loss. Evaluation through 30 automated test modules and
 three failure injections confirms continuous reply availability,
 safe one-at-a-time execution and watchdog-bounded recovery.
 

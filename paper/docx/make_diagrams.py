@@ -113,7 +113,7 @@ def fig_phases():
         ("Phase 1", "Requirements", "Deficiencies I-B ->\ntestable claims R1-R5", "#dbeafe", "#1d4ed8"),
         ("Phase 2", "Architecture", "Overlay, queue, tiers,\naudit designed", "#e0f2fe", "#0369a1"),
         ("Phase 3", "Implementation", "Electron overlay, bridge,\nrouters, watchdog", "#dcfce7", "#15803d"),
-        ("Phase 4", "Verification", "27 automated test\nmodules (regression)", "#fef9c3", "#a16207"),
+        ("Phase 4", "Verification", "30 automated test\nmodules (regression)", "#fef9c3", "#a16207"),
         ("Phase 5", "Evaluation", "3 failure injections +\nwatchdog telemetry", "#ede9fe", "#6d28d9"),
     ]
     fig, ax = new_fig(9.6, 3.0)

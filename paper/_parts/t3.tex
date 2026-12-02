@@ -7,25 +7,25 @@
 
 \subsubsection{Test Suite}
 
-The 27-module suite is the primary quantitative instrument.
+The 30-module suite is the primary quantitative instrument.
 Table~\ref{tab:tests} groups the modules by metric family and
 reports the aggregate outcome of the current suite.
 
 \begin{table}[t]
 \centering\small
-\caption{Automated test suite by metric family (27 modules)}
+\caption{Automated test suite by metric family (30 modules)}
 \label{tab:tests}
 \begin{tabular}{@{}p{0.36\columnwidth}c@{\qquad}p{0.2\columnwidth}@{}}
 \toprule
 \textbf{Family} & \textbf{Modules} & \textbf{Result} \\
 \midrule
 Safety \& gating (queue, permission, drop, dnd) & 8 & pass \\
-Inference (continue, actions, modelprobe, modelradar) & 4 & pass \\
+Inference (continue, actions, probe, radar, tiers) & 7 & pass \\
 Services (news, digest, brief, weather, ghwatch) & 5 & pass \\
 Overlay \& UX (ctrl, fullscreen, region, screenshot) & 5 & pass \\
 Ops (config, fsutil, inbox, selfaudit, remind$\ldots$) & 5 & pass \\
 \midrule
-\textbf{Total} & \textbf{27} & \textbf{all pass} \\
+\textbf{Total} & \textbf{30} & \textbf{all pass} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -106,7 +106,7 @@ FIFO execution and human permission gating; and the four-tier
 fallback chain --- hosted session, OpenAI-compatible cloud,
 local Ollama, deterministic offline --- ensures the assistant
 answers under quota exhaustion, service outage and total
-network loss. Evaluation through 27 automated test modules and
+network loss. Evaluation through 30 automated test modules and
 three failure injections confirms continuous reply availability,
 safe one-at-a-time execution and watchdog-bounded recovery.
 
