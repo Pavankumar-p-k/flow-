@@ -1,4 +1,11 @@
 {
   "ntfyTopic": "agent-notch-bfvry5txvz",
-  "notifyEnabled": true
+  "notifyEnabled": true,
+  "weatherLoc": {
+    "lat": 17.73378,
+    "lon": 83.33225,
+    "name": "Visakhapatnam, Andhra Pradesh"
+  },
+  "weatherCity": "Tadepalli",
+  "notchMode": "hidden"
 }

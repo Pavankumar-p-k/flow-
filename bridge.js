@@ -12,6 +12,7 @@ const { spawn } = require("child_process");
 const { writeAtomic } = require("./fsutil");
 const repos = require("./repos");
 const assistant = require("./assistant");
+const providers = require("./providers");
 const { runPs } = require("./psrun");
 const ghwatch = require("./ghwatch");
 const weather = require("./weather");
@@ -240,6 +241,64 @@ function fmtStatus(state) {
   return lines.join("\n");
 }
 
+/* Snapshot for Tier 4. IN-MEMORY ONLY: no disk, no network, no timers -
+   Tier 4's promise is that it cannot fail, and a state reader that can
+   throw or block would break it. Each field is individually guarded. */
+function offlineState() {
+  const s = {};
+  try {
+    const running = currentTask ? "running: " + currentTask.label : "nothing running";
+    s.queue = taskQueue.length
+      ? taskQueue.length + " waiting (" + running + ")"
+      : running;
+  } catch {}
+  try {
+    if (digestState && digestState.lastAt) {
+      const d = new Date(digestState.lastAt);
+      s.digest = "last digest " + d.toDateString() + " " +
+        String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    }
+  } catch {}
+  try {
+    const m = assistant.currentModel();
+    s.model = "tier 1: " + m.providerID + "/" + m.id;
+  } catch {}
+  try {
+    const rows = providers.last();
+    if (rows) s.watchdog = "last failover: tier " + rows.tier + " " + rows.ms + "ms";
+  } catch {}
+  return s;
+}
+
+/* `chain` - the four-tier fallback chain with live health. Tier 1 is the
+   OpenCode session (agent); Tiers 2-3 are probed with a 1-token completion;
+   Tier 4 is deterministic and needs no probe. */
+async function sendChain() {
+  const lines = ["🔗 INFERENCE CHAIN (highest reachable tier answers)"];
+  const cur = assistant.currentModel();
+  lines.push("1 · opencode session  ✅ " + cur.providerID + "/" + cur.id + "  (agent: tools, files, actions)");
+  let rows = [];
+  try { rows = await providers.status(); } catch (e) { log("chain status err " + e.message); }
+  for (const r of rows) {
+    const icon = r.n === 4 ? "📴" : (r.ok ? "✅" : "❌");
+    const tier = r.n === 4 ? "offline  (deterministic, no I/O)"
+      : r.n === 3 ? "ollama local"
+      : "cloud · " + r.name;
+    const detail = r.n === 4 ? "queue/cache/watchdog state"
+      : (r.ok ? r.model + " · " + r.ms + "ms" : r.cls + " " + String(r.err || "").slice(0, 60));
+    lines.push(r.n + " · " + tier + "  " + icon + " " + detail);
+  }
+  const last = providers.last();
+  if (last) {
+    lines.push("", "last failover: tier " + last.tier + " · " + last.ms + "ms" +
+      (last.reason ? " · after " + last.reason.slice(0, 90) : " (first try)"));
+  } else {
+    lines.push("", "no failover yet this run");
+  }
+  lines.push("", "fallback tiers reply TEXT ONLY — never actions or files.");
+  return wa.send(lines.join("\n"));
+}
+
 function fmtRepos(list) {
   const lines = ["📁 GIT REPOS (" + list.length + ")"];
   for (const r of list.slice(0, 30)) {
@@ -267,6 +326,7 @@ const HELP = [
   "repos — all git repos + branch/dirty",
   "sessions — active sessions",
   "prompts — pending approvals",
+  "chain — the 4-tier inference chain + live health (cloud/local/offline)",
   "reminders — list pending reminders",
   "help — this message",
   "",
@@ -1161,6 +1221,10 @@ async function routeIncoming(raw, text, files) {
       return enqueue("repos", async () => wa.send(fmtRepos(await repos.list(true))));
     case "sessions":
       return enqueue("sessions", () => wa.send(fmtStatus(st())));
+    case "chain":
+    case "tiers":
+    case "providers":
+      return enqueue("chain", sendChain);
     case "prompts":
     case "pending":
       return enqueue("prompts", () =>
@@ -1208,6 +1272,18 @@ async function askAssistant(text, depth = 0, files = null) {
   log("assistant request: " + text.slice(0, 120).replace(/\n/g, " ") +
     (depth ? " (cont " + depth + ")" : "") + (files && files.length ? " +files" : ""));
   const res = await assistant.ask(text, false, files);
+  // Four-tier chain: Tiers 2-4 are TEXT-ONLY by design. Even if a fallback
+  // model emitted an <action> or <files> block, we drop it here so a
+  // non-agent tier can never launch a program or send a file past the
+  // permission gate that only Tier 1 (OpenCode) enforces.
+  if (res && res.tier > 1) {
+    if ((res.actions || []).length || (res.files || []).length || res.cont) {
+      log("fallback tier " + res.tier + " tried to emit actions/files - dropped");
+    }
+    res.actions = [];
+    res.files = [];
+    res.cont = false;
+  }
   if (skipRequested) {
     // #9 — user skipped while this turn was running: the session was already
     // interrupted; don't dump the partial reply on them.
@@ -1705,6 +1781,9 @@ async function start(deps) {
   modelprobe.start({ send: (t) => wa.send(t), log });
   selfaudit.start({ log });
   news.start({ send: (t) => wa.send(t), log });
+  // Tier 4 (deterministic offline) answers from this live state only - it
+  // performs no I/O of its own, so everything it says was already in memory.
+  assistant.setStateProvider(offlineState);
   if (running) return;
   running = true;
 
@@ -1772,4 +1851,4 @@ function stop() {
   try { if (abort) abort.abort(); } catch {}
 }
 
-module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd };
+module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd, offlineState };

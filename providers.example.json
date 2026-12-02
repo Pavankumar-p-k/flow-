@@ -1,0 +1,25 @@
+{
+  "_comment": "Copy to providers.local.json (gitignored) and fill in real keys. Tier 2 of the fallback chain. Any OpenAI-compatible endpoint works: OpenAI, OpenRouter, DeepSeek, Groq, or a self-hosted gateway - they all speak POST {baseURL}/chat/completions.",
+  "providers": [
+    {
+      "name": "openrouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "apiKey": "sk-or-v1-REPLACE_ME",
+      "model": "deepseek/deepseek-chat",
+      "enabled": true
+    },
+    {
+      "name": "groq",
+      "baseURL": "https://api.groq.com/openai/v1",
+      "apiKey": "gsk_REPLACE_ME",
+      "model": "llama-3.1-8b-instant",
+      "enabled": false
+    }
+  ],
+  "ollama": {
+    "baseURL": "http://127.0.0.1:11434/v1",
+    "apiKey": "ollama",
+    "model": "qwen2.5-coder:3b",
+    "enabled": true
+  }
+}

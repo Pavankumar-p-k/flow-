@@ -9,6 +9,7 @@ const { writeAtomic } = require("./fsutil");
 const { runPs } = require("./psrun");
 const sheettext = require("./sheettext");
 const { spawn } = require("child_process");
+const providers = require("./providers");
 
 // formats whose bytes are a ZIP/XML container (or plain text) — extract to
 // text before prompting; images stay vision attachments, pdfs go through
@@ -118,6 +119,7 @@ const PROTOCOL = [
 let sessionID = null;
 let busy = false;
 let waiter = null; // { sid, kind: 'idle'|'failed', resolve }
+let stateProvider = null; // Tier 4 offline state, supplied by bridge.js
 
 function log(line) {
   try { fs.appendFileSync(DEBUG, new Date().toISOString() + " ASSIST " + line + "\n"); } catch {}
@@ -347,8 +349,40 @@ async function ask(userText, retried = false, files = null) {
   // from inside askOnce would race its own finally). Files must ride along:
   // a retry that drops them would answer a photo with "nothing came through".
   if (res && res.__retry) return ask(userText, true, files);
+  // Four-tier chain: Tier 1 (this agent) genuinely failed - quota, refused
+  // connection, or total network loss. Fall through to Tier 2 (cloud) ->
+  // Tier 3 (local Ollama) -> Tier 4 (deterministic offline) instead of
+  // handing the user an error string. Those tiers are TEXT-ONLY: no actions,
+  // files or continue blocks, so nothing bypasses the permission gate.
+  if (res && res.error && !res.busy) {
+    const fb = await fallbackReply(userText, res.error);
+    if (fb) return fb;
+  }
   return res;
 }
+
+/* Ask providers.js to try Tiers 2-4. Returns null when nothing worked, so
+   the caller can fall back to the original error message. */
+async function fallbackReply(userText, why) {
+  try {
+    const r = await providers.route(userText, { state: stateProvider || undefined });
+    if (!r || !r.reply) return null;
+    log("tier1 failed (" + String(why).slice(0, 80) + ") -> tier " + r.tier +
+        " ms=" + r.ms + (r.reason ? " after: " : ""));
+    return {
+      reply: r.reply,
+      files: [], actions: [],          // text-only: never gated-bypassing
+      tier: r.tier,
+      fallbackReason: why,
+    };
+  } catch (e) {
+    log("fallback route failed: " + String(e && e.message || e).slice(0, 160));
+    return null;
+  }
+}
+
+/* bridge.js supplies queue/weather/digest/watchdog state for Tier 4. */
+function setStateProvider(fn) { stateProvider = typeof fn === "function" ? fn : null; }
 
 async function askOnce(userText, retried, inFiles) {
   try {
@@ -548,7 +582,8 @@ restore();
 
 module.exports = {
   ask, notify, get sessionID() { return sessionID; }, MAX_FILE_BYTES, _runPdfScan: runPdfScan,
-  // Tony pack #2 — the daily health probe reads the chain and steps it
+  setStateProvider, fallbackReply,
+  // Tony pack #2 - the daily health probe reads the chain and steps it
   chain: () => MODEL_CHAIN.map((m) => ({ ...m })),
   currentModel: () => ({ ...MODEL_CHAIN[modelIdx] }),
   advanceModel,

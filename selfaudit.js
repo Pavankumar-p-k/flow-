@@ -35,6 +35,8 @@ const KNOWN = [
   { re: /stream (error|ended)/i, fix: "opencode stream drop — auto-reconnect already wired" },
   { re: /spawn (error|throw)/i, fix: "process spawn failed — retry-once already wired" },
   { re: /HTTP 40[234]|quota|credit|model.*not.*found/i, fix: "provider refused — MODEL_CHAIN auto-advances" },
+  { re: /FAILOVER tier=/i, fix: "four-tier failover — routed to the next reachable tier, reply still sent" },
+  { re: /tier \d .* (net|fail|limit):/i, fix: "tier unreachable — router advanced, reason logged for audit" },
   { re: /LOAD_FAIL/i, fix: "window failed to load — watching for a pattern" },
   { re: /timed out|timeout/i, fix: "timeout — transient, retry/backoff where wired" },
   { re: /ENOSPC|EPERM|ENOENT|EACCES/i, fix: "filesystem problem — needs review" },

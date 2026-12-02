@@ -13,3 +13,4 @@ news-state.json
 *.json.tmp
 docs/_frames/
 chat-inbox/
+providers.local.json

@@ -9,7 +9,7 @@ WhatsApp remote control · daily newspaper digest · a cat that is always watchi
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/Pavankumar-p-k/flow-)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Tests](https://img.shields.io/badge/tests-26%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
+[![Tests](https://img.shields.io/badge/tests-30%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](package.json)
 
@@ -153,6 +153,33 @@ mimo-v2.6-flash-free → deepseek-v4.1-flash-free → hy4-flash-free
 </details>
 
 <details>
+<summary><b>🔗 Four-tier provider-agnostic fallback chain</b></summary>
+
+If the hosted session tier fails — quota, refusal, or total network loss — the reply
+keeps coming from the next reachable tier instead of an error string:
+
+```
+Tier 1  OpenCode session   agent: tools, files, actions (permission-gated)
+Tier 2  OpenAI-compatible  cloud endpoints listed in providers.local.json
+Tier 3  Local Ollama       127.0.0.1:11434, quantized on-device models
+Tier 4  Deterministic      offline reply from cached queue/digest/watchdog state
+```
+
+- **Tiers 2–4 are text-only.** They can never emit actions, files or a continue
+  block, so a fallback model cannot launch a program or send a file past the
+  permission gate — only Tier 1 (the OpenCode agent) can do that.
+- **Per-tier timeouts** keep the one-at-a-time queue moving: 20s at Tier 2, 45s at
+  Tier 3, none at Tier 4 (it cannot block).
+- Every failover is logged as `FAILOVER tier=N … after: <reason>` in `debug.log`,
+  where the self-audit reader explains it rather than flagging it as an unknown error.
+- Keys live in **`providers.local.json`** (gitignored) — copy `providers.example.json`
+  and fill in real keys. Any OpenAI-compatible endpoint works (OpenAI, OpenRouter,
+  DeepSeek, Groq, a self-hosted gateway). Ollama is on by default.
+- `chain` prints live health for all four tiers, with the last failover and its reason.
+
+</details>
+
+<details>
 <summary><b>🧰 The rest of the toolbox</b></summary>
 
 - **Reminders** — `remind in 10m <text>` · `remind at 18:30 <text>` · `cancel <n>` — persisted, missed ones fire late, not lost.
@@ -178,6 +205,7 @@ Send any of these to the WhatsApp bridge (`help` prints this list):
 | Category | Commands |
 |---|---|
 | **Status** | `status` · `sessions` · `repos` · `prompts` · `reminders` · `help` |
+| **Chain** | `chain` · `tiers` · `providers` — four-tier inference chain + live health |
 | **Digest** | `digest` · `digest at 18:00` · `digest auto` · `digest status` |
 | **On demand** | `brief` · `summary` · `tldr` · `short` · `links` · `open <n>` · `open hn` · `open giants` · `open all` |
 | **Screenshots** | `/screenshot` · `/screen` · `/screenshot window` · `/screenshot <app title>` · `/screenshot region` |
@@ -231,7 +259,7 @@ WhatsApp panel to pair your phone.
 .\scripts\run-tests.ps1 -Full    # include verbose output
 ```
 
-The runner auto-discovers every `scripts/test-*.js` (**26 files**, `test-continue` excluded —
+The runner auto-discovers every `scripts/test-*.js` (**30 files**, `test-continue` excluded —
 it drives the real assistant and opens real apps), runs files **strictly sequentially**
 because they share live state, retries a failed file **once**, and reports:
 
@@ -242,7 +270,9 @@ PASS / FLAKE / REAL-FAIL   ·   per-file timing   ·   non-zero exit only on rea
 Covers: model probe & network-status semantics · digest scheduling & clock-back guard ·
 news persistence & offline fallback · atomic writes (`fsutil`) · self-audit log tail ·
 FIFO queue & control bypass · open-tab failure reporting · fullscreen classifier ·
-hotkey modes · reminders · weather · and more.
+hotkey modes · reminders · weather · the four-tier fallback chain (`tier2` quota/limit/
+transport routing, `tier3` live Ollama + dead-port skip, `tier4` zero-I/O proof) ·
+and more.
 
 ---
 
@@ -257,6 +287,8 @@ agent-notch/
 ├── preload.js         # IPC surface for the renderer
 ├── bridge.js          # WhatsApp bridge: FIFO queue, commands, digest, open/links, approvals
 ├── assistant.js       # model chain (mimo → deepseek → hy4), MODEL_CHAIN fallback
+├── providers.js       # four-tier provider-agnostic chain (session → cloud → Ollama → offline)
+├── providers.example.json  # template for providers.local.json (gitignored — holds keys)
 ├── news.js            # HN + company headlines, persisted seen-page, brief/links fallback
 ├── weather.js         # current + 4-day (IP-based or city from config)
 ├── ghwatch.js         # repo watch (issues / PRs / CI)
@@ -272,7 +304,7 @@ agent-notch/
 │   ├── run-tests.ps1  # the suite runner (A7)
 │   ├── watchdog.ps1   # relaunch guard (scheduled task)
 │   ├── fullscreen-watch.ps1  # foreground-window heartbeat for auto-dim
-│   └── test-*.js      # 26 test files
+│   └── test-*.js      # 30 test files
 └── docs/              # README media (GIFs + screenshots)
 ```
 
@@ -280,7 +312,9 @@ agent-notch/
 
 ## 🛣️ Roadmap
 
-Hardening (A1–A7) is done and merged. Next up — the **Space & Fun packs**
+Hardening (A1–A7) is done and merged, and so is the **provider-agnostic inference
+chain** (four tiers, text-only fallbacks, `chain` command, three new test modules —
+30/30 green). Next up — the **Space & Fun packs**
 (deferred while hardening was in flight, now unblocked):
 
 - 🚀 **NASA APOD** — picture of the day in the pill / digest
