@@ -18,6 +18,55 @@ let downloader = null;
 // via _setTranscriber so no Python runs in unit tests.
 let transcriber = null;
 
+/* WhatsApp rejects a STALE client version with <failure reason="405"/> during
+   the registration handshake — before a QR is ever issued (Baileys #2107,
+   #2943, #2952). Baileys bundles 2.3000.1043857760, which WA now refuses, so
+   the old code retried forever with the same rejected version and the user
+   never saw a QR. Resolve the LIVE revision from web.whatsapp.com instead,
+   and drop the cached value on a 405 so the next attempt re-resolves. */
+let waVersion = null;
+let lastWipe = 0;
+
+async function resolveWaVersion(baileys) {
+  if (waVersion) return waVersion;
+  const attempts = [
+    ["web", baileys.fetchLatestWaWebVersion],   // authoritative: web.whatsapp.com
+    ["repo", baileys.fetchLatestBaileysVersion], // fallback: Baileys' own constant
+  ];
+  for (const [src, fn] of attempts) {
+    if (typeof fn !== "function") continue;
+    try {
+      const r = await fn({ signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+      if (r && Array.isArray(r.version) && r.version.length === 3) {
+        waVersion = r.version;
+        log("wa web version " + waVersion.join(".") + " via " + src + (r.isLatest ? "" : " (stale fallback)"));
+        return waVersion;
+      }
+    } catch (e) {
+      log("version resolve " + src + " failed: " + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  log("wa web version unresolved — using the bundled 2.3000.1043857760");
+  return null;
+}
+
+/* Terminal auth failure (logged out / bad session): the stored credentials can
+   never recover, so wipe them and come back for a fresh QR instead of looping
+   on dead creds. Rate-limited so a persistent failure can't thrash the disk. */
+async function wipeAuth() {
+  const now = Date.now();
+  if (now - lastWipe < 60000) return false;
+  lastWipe = now;
+  try {
+    await fs.promises.rm(AUTH_DIR, { recursive: true, force: true });
+    log("wa-auth wiped — fresh pairing expected");
+    return true;
+  } catch (e) {
+    log("wa-auth wipe failed: " + String((e && e.message) || e));
+    return false;
+  }
+}
+
 /* #8 — classify an inbound media message. Returns null for anything we don't
    ingest (video/sticker unsupported). #7: voice notes (audioMessage ptt) are
    downloaded then transcribed to text before the assistant sees them. */
@@ -332,8 +381,16 @@ async function connect() {
     return;
   }
 
+  // Resolve the live WA Web version BEFORE opening the socket: a stale one is
+  // answered with 405 before any QR can be produced.
+  const ver = await resolveWaVersion(baileys);
+
   try {
-    sock = makeWASocket({ auth: state, printQRInTerminal: false });
+    sock = makeWASocket({
+      auth: state,
+      printQRInTerminal: false,
+      ...(ver ? { version: ver } : {}),
+    });
   } catch (e) {
     setStatus("error", "socket failed: " + e.message);
     return;
@@ -364,14 +421,27 @@ async function connect() {
         flushOutbox();
       }
       if (u.connection === "close") {
-        const code = u.lastDisconnect && u.lastDisconnect.error
-          ? (u.lastDisconnect.error.output && u.lastDisconnect.error.output.statusCode) || u.lastDisconnect.error.statusCode
+        const err = u.lastDisconnect && u.lastDisconnect.error;
+        const code = err
+          ? (err.output && err.output.statusCode) || err.statusCode
           : 0;
-        const loggedOut = code === DisconnectReason.loggedOut || code === 401;
-        if (loggedOut) {
+        const why = err ? String(err.message || "") : "";
+        log("closed code " + code + " (" + why + ")");
+
+        if (code === 405) {
+          // WA rejected our client version — forget it so this retry resolves
+          // a fresh one instead of hammering the same rejected version.
+          waVersion = null;
+          setStatus("closed", "WA rejected client version (405) — refreshing, retrying");
+          log("405 -> version cache dropped, retrying in 3s");
+          setTimeout(() => connect(), 3000);
+        } else if (code === DisconnectReason.loggedOut || code === 401 ||
+                   code === DisconnectReason.badSession || code === 500) {
+          // The session itself is dead: wipe creds so a fresh QR is issued.
+          await wipeAuth();
           qrDataUrl = null;
-          setStatus("closed", "logged out — reconnect to scan again");
-          log("closed (logged out, code " + code + ")");
+          setStatus("closed", "session expired — pairing again");
+          setTimeout(() => connect(), 1500);
         } else {
           setStatus("closed", "disconnected (code " + code + ") — retrying");
           log("closed code " + code + " — retrying in 3s");

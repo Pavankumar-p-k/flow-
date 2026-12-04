@@ -1103,9 +1103,12 @@ app.whenReady().then(async () => {
         if (win && !win.isDestroyed()) win.webContents.send("wa-event", e);
       },
     });
-    // auto-connect if we have stored auth, otherwise wait for the QR button
-    const authDir = path.join(APP_DIR, "wa-auth");
-    if (fs.existsSync(path.join(authDir, "creds.json"))) wa.connect();
+    // Always connect: with stored auth this resumes the session, and without
+    // it the socket immediately requests a QR so the panel can show the
+    // pairing code. This used to run only when creds.json existed, so after
+    // any auth wipe the app silently never connected and the user never got
+    // a QR to scan.
+    wa.connect();
   }
 
   // First-open-of-day digest (#8 rework): waking from sleep and unlocking
