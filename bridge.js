@@ -299,6 +299,106 @@ async function sendChain() {
   return wa.send(lines.join("\n"));
 }
 
+/* ---------- provider switching (`provider` command) ----------
+
+   The WRITE side of the chain; `chain`/`tiers`/`providers` stay read-only
+   status. Only `enabled` and array ORDER are ever changed in
+   providers.local.json — keys are never echoed back and config.json is
+   never opened. Like `config`, this runs immediately rather than through
+   the FIFO: a settings change queued behind a long task would otherwise
+   only take effect once that task finished. */
+
+const PROVIDER_CMD = /^\/?\s*provider(?:\s+([^\n]*))?$/i;
+const PROVIDER_VERB = /^(?:on|off|use|ollama|list|show|status)\b/i;
+
+/* `provider` is a command only in its command shapes: "provider is down
+   what do I do" must still reach the assistant, and the plural `providers`
+   must keep meaning the read-only chain status. A single trailing token is
+   taken as an argument (so a typo'd command gets usage, not a wasted
+   assistant call). Exported so the test can pin both edges — a regex that
+   swallowed prose would silently reroute requests. */
+function isProviderCmd(raw) {
+  const m = String(raw == null ? "" : raw).match(PROVIDER_CMD);
+  if (!m) return false;
+  const rest = (m[1] || "").trim();
+  if (!rest) return true;                     // bare `provider`
+  if (PROVIDER_VERB.test(rest)) return true;  // known verb
+  return !/\s/.test(rest);                    // one token = an argument
+}
+
+function fmtProviderList() {
+  const s = providers.listLocal();
+  const lines = ["🔧 TIER 2 PROVIDERS  (order = priority — first is tried first)"];
+  if (!s.entries.length) lines.push("  (empty — no entries in providers.local.json)");
+  s.entries.forEach((e, i) => {
+    lines.push("  " + (i + 1) + ". " + e.name + "  " + (e.enabled ? "✅ on" : "⭕ off") +
+      "  " + e.model);
+  });
+  lines.push("  Tier 3 · ollama  " + (s.ollama.enabled ? "✅ on" : "⭕ off") + "  " + s.ollama.model);
+  lines.push("  Tier 4 · offline  ✅ always  (deterministic, no I/O)");
+  lines.push("");
+  if (s.missing) {
+    lines.push("⚠️ providers.local.json doesn't exist yet — `provider on <name>` creates it");
+    lines.push("   from the example. Put real API keys in it first (it's gitignored, so");
+    lines.push("   keys can never reach git).");
+  }
+  lines.push("provider on|off <name>  ·  provider use <name> (move to top)  ·  provider ollama on|off");
+  return lines.join("\n");
+}
+
+function applyToggle(name, on) {
+  const r = providers.setEnabled(name, on);
+  if (!r.ok) return wa.send("⚠️ " + r.reason + "\n\n" + fmtProviderList());
+  const head = (on ? "✅ " : "⭕ ") + r.name + " → " + (on ? "ON" : "OFF") +
+    (r.created ? "  (created providers.local.json from the example)" : "");
+  return wa.send(head + "\n\n" + fmtProviderList());
+}
+
+function applyUse(name) {
+  const r = providers.moveToFront(name);
+  if (!r.ok) return wa.send("⚠️ " + r.reason + "\n\n" + fmtProviderList());
+  const head = r.already
+    ? "↩️ " + r.name + " is already first in Tier 2"
+    : "🔝 " + r.name + " moved to position 1 (was " + r.was + ") — tried first now";
+  return wa.send(head + "\n\n" + fmtProviderList());
+}
+
+function applyOllama(on) {
+  const r = providers.setOllama(on);
+  const head = (on ? "✅" : "⭕") + " Tier 3 · ollama " + r.model + " → " + (on ? "ON" : "OFF") +
+    (r.created ? "  (created providers.local.json from the example)" : "");
+  return wa.send(head + "\n\n" + fmtProviderList());
+}
+
+async function handleProvider(arg) {
+  const usage = "usage: provider (list) · provider on|off <name> · " +
+    "provider use <name> · provider ollama on|off";
+  const t = String(arg || "").split(/\s+/).filter(Boolean);
+  const verb = (t[0] || "").toLowerCase();
+
+  if (!verb || verb === "list" || verb === "show" || verb === "status") {
+    return wa.send(fmtProviderList());
+  }
+  // `provider ollama off` and `provider off ollama` both mean Tier 3.
+  if (verb === "ollama") {
+    const v = (t[1] || "").toLowerCase();
+    if (v !== "on" && v !== "off") return wa.send(usage);
+    return applyOllama(v === "on");
+  }
+  if (verb === "on" || verb === "off") {
+    const name = t[1] || "";
+    if (!name) return wa.send(usage);
+    if (name.toLowerCase() === "ollama") return applyOllama(verb === "on");
+    return applyToggle(name, verb === "on");
+  }
+  if (verb === "use") {
+    const name = t[1] || "";
+    if (!name) return wa.send(usage);
+    return applyUse(name);
+  }
+  return wa.send(usage);
+}
+
 function fmtRepos(list) {
   const lines = ["📁 GIT REPOS (" + list.length + ")"];
   for (const r of list.slice(0, 30)) {
@@ -327,6 +427,7 @@ const HELP = [
   "sessions — active sessions",
   "prompts — pending approvals",
   "chain — the 4-tier inference chain + live health (cloud/local/offline)",
+  "provider — switch: provider on|off <name> · provider use <name> (top) · provider ollama on|off",
   "reminders — list pending reminders",
   "help — this message",
   "",
@@ -976,6 +1077,12 @@ async function routeIncoming(raw, text, files) {
   // config view/set — immediate (a settings read queued behind a long task is useless)
   const cm = raw.match(/^\/?\s*(?:config|settings)\b\s*(.*)$/i);
   if (cm) return handleConfig(cm[1].trim());
+  // provider switching — immediate for the same reason as config: a tier
+  // change queued behind a running task would apply only after it ended.
+  if (isProviderCmd(raw)) {
+    const pm = raw.match(PROVIDER_CMD);
+    return handleProvider(((pm && pm[1]) || "").trim());
+  }
 
   // numbered: "<n> allow|always|reject>" — re-resolved when it actually runs,
   // so a prompt answered or cancelled while queued reports accurately.
@@ -1851,4 +1958,4 @@ function stop() {
   try { if (abort) abort.abort(); } catch {}
 }
 
-module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd, offlineState };
+module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd, offlineState, isProviderCmd };

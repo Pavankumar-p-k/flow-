@@ -60,10 +60,15 @@ function readJson(file) {
   } catch { return null; }
 }
 
+/* Tests repoint this so a write test never touches the real
+   providers.local.json that the running app re-reads on every request. */
+let localFileOverride = null;
+function localFile() { return localFileOverride || LOCAL_FILE; }
+
 /* providers.local.json holds the keys; tests stand an object in for it. */
 function localConfig() {
   if (configOverride) return configOverride;
-  return readJson(LOCAL_FILE);
+  return readJson(localFile());
 }
 
 /* Tier 2 entries. providers.local.json is gitignored (it holds keys);
@@ -91,6 +96,136 @@ function loadOllama() {
     baseURL: String(o.baseURL || OLLAMA_BASE).replace(/\/+$/, ""),
     apiKey: String(o.apiKey || "ollama"),
     model: String(o.model || OLLAMA_MODEL),
+  };
+}
+
+/* ---------- provider switching (the `provider` command) ----------
+
+   The WRITE side of the chain; `chain`/`tiers`/`providers` stay read-only
+   status. Only two things are ever mutated in providers.local.json: the
+   `enabled` flag and the array ORDER. API keys are never read into a reply
+   and never rewritten, and config.json is never opened - so a chat command
+   cannot leak a key or move one into the tracked config.
+
+   Every function re-reads the file (localConfig), which is why a change
+   made here takes effect on the very next request with no restart.
+
+   Tests point _setLocalFile at a temp path and/or _setConfig at an object;
+   with a config override nothing touches disk. */
+
+/* Canonical { providers: [...] } object, keeping whatever else the file
+   held (ollama, _comment). A bare-array file is wrapped - loadProviders()
+   reads both shapes, so normalising on write is lossless and self-healing.
+   null means there is no config at all. */
+function normalizeLocal() {
+  const cur = localConfig();
+  if (Array.isArray(cur)) return { obj: { providers: cur.slice() }, fresh: false };
+  if (cur && typeof cur === "object") {
+    return {
+      obj: { ...cur, providers: Array.isArray(cur.providers) ? cur.providers.slice() : [] },
+      fresh: false,
+    };
+  }
+  return null;
+}
+
+/* No config yet: seed from the committed example so the command works on a
+   fresh install. Any entry still carrying the example's REPLACE_ME
+   placeholder is forced OFF - a placeholder key must never become an
+   active Tier 2 endpoint that every request then burns a round trip
+   failing against. */
+function ensureLocal() {
+  const n = normalizeLocal();
+  if (n) return n;
+  const ex = readJson(EXAMPLE_FILE);
+  const obj = ex && typeof ex === "object" && Array.isArray(ex.providers)
+    ? JSON.parse(JSON.stringify(ex))
+    : { providers: [] };
+  let placeholders = 0;
+  for (const p of obj.providers) {
+    if (p && typeof p.apiKey === "string" && /REPLACE_ME/.test(p.apiKey)) {
+      p.enabled = false;
+      placeholders++;
+    }
+  }
+  log("providers.local.json missing - seeded from example (" +
+      placeholders + " placeholder key(s) left off)");
+  return { obj, fresh: true };
+}
+
+/* Always writes canonical object form (see normalizeLocal). With a config
+   override the test's object is updated in memory instead of the disk. */
+function persistLocal(n) {
+  if (configOverride) { configOverride = n.obj; return; }
+  fs.writeFileSync(localFile(), JSON.stringify(n.obj, null, 2) + "\n", "utf8");
+}
+
+function findEntry(n, name) {
+  const want = String(name || "").trim().toLowerCase();
+  if (!want) return -1;
+  return n.obj.providers.findIndex((p) =>
+    p && String((p.name || p.baseURL) || "").trim().toLowerCase() === want);
+}
+
+function labelOf(p, fallback) {
+  return String((p && (p.name || p.baseURL)) || fallback);
+}
+
+/* Raw Tier 2 entries INCLUDING the disabled ones and their position - the
+   `provider` list has to show what's off, which loadProviders() hides. */
+function listLocal() {
+  const n = normalizeLocal() || { obj: { providers: [] }, fresh: true };
+  const o = (n.obj && n.obj.ollama) || {};
+  return {
+    missing: n.fresh,                       // true: file doesn't exist yet
+    entries: (n.obj.providers || []).map((p, i) => ({
+      i,
+      name: labelOf(p, "#" + (i + 1)),
+      model: String((p && p.model) || ""),
+      enabled: !!(p && p.enabled !== false),
+    })),
+    ollama: {
+      enabled: o.enabled !== false,
+      model: String(o.model || OLLAMA_MODEL),
+    },
+  };
+}
+
+function setEnabled(name, on) {
+  const n = ensureLocal();
+  const i = findEntry(n, name);
+  if (i < 0) return { ok: false, reason: "no provider named '" + name + "' in Tier 2" };
+  n.obj.providers[i].enabled = !!on;
+  persistLocal(n);
+  log("provider " + (on ? "on" : "off") + ": " + labelOf(n.obj.providers[i], String(name)));
+  return {
+    ok: true, name: labelOf(n.obj.providers[i], String(name)),
+    enabled: !!on, created: n.fresh,
+  };
+}
+
+function moveToFront(name) {
+  const n = ensureLocal();
+  const i = findEntry(n, name);
+  if (i < 0) return { ok: false, reason: "no provider named '" + name + "' in Tier 2" };
+  const label = labelOf(n.obj.providers[i], String(name));
+  if (i === 0) return { ok: true, name: label, position: 1, already: true, created: n.fresh };
+  const [entry] = n.obj.providers.splice(i, 1);
+  n.obj.providers.unshift(entry);
+  persistLocal(n);
+  log("provider use: " + label + " -> position 1 (was " + (i + 1) + ")");
+  return { ok: true, name: label, position: 1, was: i + 1, created: n.fresh };
+}
+
+function setOllama(on) {
+  const n = ensureLocal();
+  if (!n.obj.ollama || typeof n.obj.ollama !== "object") n.obj.ollama = {};
+  n.obj.ollama.enabled = !!on;
+  persistLocal(n);
+  log("ollama (tier 3) " + (on ? "on" : "off"));
+  return {
+    ok: true, enabled: !!on, created: n.fresh,
+    model: String(n.obj.ollama.model || OLLAMA_MODEL),
   };
 }
 
@@ -274,9 +409,11 @@ function reset() { lastResult = null; }
 module.exports = {
   route, chat, classify, offlineReply, status, probe, last, reset,
   loadProviders, loadOllama, safeOffline,
+  listLocal, setEnabled, moveToFront, setOllama,
   _setLog: (fn) => { logFn = fn || null; },
   _setFetch: (fn) => { fetchImpl = fn || null; },
   _setConfig: (obj) => { configOverride = obj || null; },
+  _setLocalFile: (p) => { localFileOverride = p || null; },
   TIMEOUT_MS, OLLAMA_BASE, OLLAMA_MODEL,
   LOCAL_FILE, EXAMPLE_FILE,
 };

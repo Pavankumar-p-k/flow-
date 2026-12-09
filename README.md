@@ -9,7 +9,7 @@ WhatsApp remote control · daily newspaper digest · a cat that is always watchi
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/Pavankumar-p-k/flow-)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Tests](https://img.shields.io/badge/tests-30%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
+[![Tests](https://img.shields.io/badge/tests-31%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](package.json)
 
@@ -176,6 +176,12 @@ Tier 4  Deterministic      offline reply from cached queue/digest/watchdog state
   and fill in real keys. Any OpenAI-compatible endpoint works (OpenAI, OpenRouter,
   DeepSeek, Groq, a self-hosted gateway). Ollama is on by default.
 - `chain` prints live health for all four tiers, with the last failover and its reason.
+- **`provider` switches tiers from the chat** — `provider` lists Tier 2 in priority
+  order, `provider on|off <name>` toggles an entry, `provider use <name>` moves it to
+  the front, `provider ollama on|off` controls Tier 3. It only ever rewrites the
+  `enabled` flag and the array order in `providers.local.json`: keys are never echoed
+  into a reply, `config.json` is never opened, and a change applies to the very next
+  request (the file is re-read per request — no restart).
 
 </details>
 
@@ -206,6 +212,7 @@ Send any of these to the WhatsApp bridge (`help` prints this list):
 |---|---|
 | **Status** | `status` · `sessions` · `repos` · `prompts` · `reminders` · `help` |
 | **Chain** | `chain` · `tiers` · `providers` — four-tier inference chain + live health |
+| **Providers** | `provider` · `provider on\|off <name>` · `provider use <name>` · `provider ollama on\|off` |
 | **Digest** | `digest` · `digest at 18:00` · `digest auto` · `digest status` |
 | **On demand** | `brief` · `summary` · `tldr` · `short` · `links` · `open <n>` · `open hn` · `open giants` · `open all` |
 | **Screenshots** | `/screenshot` · `/screen` · `/screenshot window` · `/screenshot <app title>` · `/screenshot region` |
@@ -259,7 +266,7 @@ WhatsApp panel to pair your phone.
 .\scripts\run-tests.ps1 -Full    # include verbose output
 ```
 
-The runner auto-discovers every `scripts/test-*.js` (**30 files**, `test-continue` excluded —
+The runner auto-discovers every `scripts/test-*.js` (**31 files**, `test-continue` excluded —
 it drives the real assistant and opens real apps), runs files **strictly sequentially**
 because they share live state, retries a failed file **once**, and reports:
 
@@ -272,6 +279,8 @@ news persistence & offline fallback · atomic writes (`fsutil`) · self-audit lo
 FIFO queue & control bypass · open-tab failure reporting · fullscreen classifier ·
 hotkey modes · reminders · weather · the four-tier fallback chain (`tier2` quota/limit/
 transport routing, `tier3` live Ollama + dead-port skip, `tier4` zero-I/O proof) ·
+`provider` switching (enable/disable/reorder, the prose-vs-command guard, and a
+planted-key control proving no API key can reach a chat reply) ·
 and more.
 
 ---
@@ -304,7 +313,7 @@ agent-notch/
 │   ├── run-tests.ps1  # the suite runner (A7)
 │   ├── watchdog.ps1   # relaunch guard (scheduled task)
 │   ├── fullscreen-watch.ps1  # foreground-window heartbeat for auto-dim
-│   └── test-*.js      # 30 test files
+│   └── test-*.js      # 31 test files
 └── docs/              # README media (GIFs + screenshots)
 ```
 
@@ -313,8 +322,9 @@ agent-notch/
 ## 🛣️ Roadmap
 
 Hardening (A1–A7) is done and merged, and so is the **provider-agnostic inference
-chain** (four tiers, text-only fallbacks, `chain` command, three new test modules —
-30/30 green). Next up — the **Space & Fun packs**
+chain** (four tiers, text-only fallbacks, the `chain` status command **and the
+`provider` switch command**, three new test modules —
+31/31 green). Next up — the **Space & Fun packs**
 (deferred while hardening was in flight, now unblocked):
 
 - 🚀 **NASA APOD** — picture of the day in the pill / digest
