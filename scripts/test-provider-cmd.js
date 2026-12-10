@@ -191,7 +191,28 @@ function cleanup() {
   await wait();
   t("bad ollama value -> usage", last().includes("usage: provider"), last().slice(0, 220));
 
-  // ---------- 9. THE guarantee: no key ever reaches chat ----------
+  // ---------- 9. the Models tab's seed button: never clobbers keys ----------
+  // seedLocal() is what "+ add from example" calls in the panel.
+  const beforeSeed = snap(TMP_FILE);
+  const s1 = providers.seedLocal();
+  t("seed reports an existing file", s1 && s1.existed === true && s1.created === false,
+    JSON.stringify(s1).slice(0, 160));
+  t("seed leaves an existing file byte-identical", snap(TMP_FILE) === beforeSeed,
+    "existing providers.local.json was rewritten");
+
+  fs.unlinkSync(TMP_FILE);
+  const s2 = providers.seedLocal();
+  t("seed creates the file when it is absent", s2 && s2.created === true && fs.existsSync(TMP_FILE),
+    JSON.stringify(s2).slice(0, 160));
+  const seededObj = readTmp();
+  const seededList = (seededObj && (seededObj.providers || seededObj.tier2)) || [];
+  t("seeded entries exist and are placeholder keys left OFF",
+    seededList.length > 0 && seededList.every((p) => p.enabled === false),
+    JSON.stringify(seededList).slice(0, 200));
+  t("panel list carries no apiKey field",
+    !JSON.stringify(providers.listLocal()).includes("apiKey"));
+
+  // ---------- 10. THE guarantee: no key ever reaches chat ----------
   // Audits every reply from every step above (not just the last one).
   const keyish = /sk-[A-Za-z0-9]{6,}|gsk_[A-Za-z0-9]{6,}|REPLACE_ME|"apiKey"/;
   // positive control: prove the audit would actually catch a leak, so the
@@ -203,7 +224,7 @@ function cleanup() {
   t("no API key in ANY reply (" + all.length + " replies audited)", leaks.length === 0,
     (leaks[0] || "").slice(0, 200));
 
-  // ---------- 10. the live file is untouched ----------
+  // ---------- 11. the live file is untouched ----------
   t("real providers.local.json untouched", snap(REAL_LOCAL) === origReal,
     "orig=" + (origReal == null ? "absent" : origReal.length + "B"));
 

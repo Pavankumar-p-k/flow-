@@ -9,7 +9,7 @@ WhatsApp remote control · daily newspaper digest · a cat that is always watchi
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/Pavankumar-p-k/flow-)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Tests](https://img.shields.io/badge/tests-31%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
+[![Tests](https://img.shields.io/badge/tests-30%20files%20%F0%9F%86%93%20passing-brightgreen)](#-test-suite)
 [![Node](https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](package.json)
 
@@ -32,19 +32,23 @@ when you point at it.
 | ![collapsed](docs/notch-collapsed.png) | **Solid Dexter-style body** — pure `#000`, radius 12, 12px shoulder flares, white glow. No acrylic, no blur, no arrow. | ![nub](docs/notch-nub.png) |
 | <sub>**Left:** collapsed pill · **right:** the 56×20 nub</sub> | **Modes are CSS-only** — `Ctrl+Alt+M` shrinks to the nub, `Ctrl+Alt+H` hides completely. State persists in `config.json` and is re-applied at boot. | <sub>**Right:** shrunk nub</sub> |
 
-![Expand to the dashboard — Sessions, Music and WhatsApp tabs, live stats, token-mix donut](docs/notch-expanded.png)
+![Expand to the dashboard — Sessions, Music, WhatsApp and Models tabs, live stats, token-mix donut](docs/notch-expanded.png)
 
 <sup>The expanded dashboard: live session count, 24h token totals, tool success rate,
-a token-mix donut (input / output / reasoning / cache-read), three tabs and the cat footer.</sup>
+a token-mix donut (input / output / reasoning / cache-read), the tab row and the cat footer.
+(Screenshot predates the fourth **Models** tab.)</sup>
 
 ### Feature summary
 
 <details>
-<summary><b>🖥️ Live session dashboard</b> — Sessions / Music / WhatsApp tabs</summary>
+<summary><b>🖥️ Live session dashboard</b> — Sessions / Music / WhatsApp / Models tabs</summary>
 
 - **Overview** — active session count, 24h token total, in/out split, tool success rate,
   and a token-mix donut chart fed straight from the OpenCode service.
 - **Agents / Activity** — per-agent rows and the rolling activity feed.
+- **Models** — switch inference tiers without leaving the notch: reorder and toggle
+  Tier 2 entries, flip local Ollama on/off, or seed `providers.local.json` from the
+  example (see the four-tier section below).
 - **Pill stays quiet** — the collapsed pill only shows `sessions · tokens · weather · music`.
   Urgent events (failed run, pending approval) push; everything else waits for you.
 
@@ -182,6 +186,15 @@ Tier 4  Deterministic      offline reply from cached queue/digest/watchdog state
   `enabled` flag and the array order in `providers.local.json`: keys are never echoed
   into a reply, `config.json` is never opened, and a change applies to the very next
   request (the file is re-read per request — no restart).
+- **The Models tab switches the same tiers from the panel** — one click from the notch,
+  no chat required. Each Tier 2 row shows its priority position, model and an on/off
+  switch; `↑` moves a provider to the front (first is tried first), the Tier 3 switch
+  flips local Ollama, and **＋ add from example** creates `providers.local.json` from
+  the template when it does not exist yet — it refuses to overwrite a file you already
+  have, so real keys can never be clobbered. The list crossing the IPC boundary carries
+  only `name` / `model` / `enabled`: **API keys never reach the renderer**, so they
+  cannot land in the DOM or a console line. Same file, same rules as the chat command,
+  applied on the next request with no restart.
 
 </details>
 
@@ -266,8 +279,9 @@ WhatsApp panel to pair your phone.
 .\scripts\run-tests.ps1 -Full    # include verbose output
 ```
 
-The runner auto-discovers every `scripts/test-*.js` (**31 files**, `test-continue` excluded —
-it drives the real assistant and opens real apps), runs files **strictly sequentially**
+The runner auto-discovers every `scripts/test-*.js` (**30 files** — 31 on disk,
+`test-continue` is the one left out, because it drives the real assistant and opens
+real apps), runs files **strictly sequentially**
 because they share live state, retries a failed file **once**, and reports:
 
 ```
@@ -280,7 +294,9 @@ FIFO queue & control bypass · open-tab failure reporting · fullscreen classifi
 hotkey modes · reminders · weather · the four-tier fallback chain (`tier2` quota/limit/
 transport routing, `tier3` live Ollama + dead-port skip, `tier4` zero-I/O proof) ·
 `provider` switching (enable/disable/reorder, the prose-vs-command guard, and a
-planted-key control proving no API key can reach a chat reply) ·
+planted-key control proving no API key can reach a chat reply) · the Models tab's
+seed button (creates the file when absent, **byte-identical** when it already
+holds keys, placeholders left off) ·
 and more.
 
 ---
@@ -313,7 +329,7 @@ agent-notch/
 │   ├── run-tests.ps1  # the suite runner (A7)
 │   ├── watchdog.ps1   # relaunch guard (scheduled task)
 │   ├── fullscreen-watch.ps1  # foreground-window heartbeat for auto-dim
-│   └── test-*.js      # 31 test files
+│   └── test-*.js      # 30 test files (+ test-continue, excluded)
 └── docs/              # README media (GIFs + screenshots)
 ```
 

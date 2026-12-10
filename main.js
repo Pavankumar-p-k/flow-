@@ -14,6 +14,7 @@ const CONFIG_FILE = path.join(APP_DIR, "config.json");
 
 const wa = require("./whatsapp");
 const bridge = require("./bridge");
+const providers = require("./providers");   // Models page: tier switching
 const { runPs } = require("./psrun");
 const weather = require("./weather");
 const INTRO = require("./intro/intro.config");   // one config: clips + timings
@@ -538,6 +539,31 @@ ipcMain.handle("wa-repos", async () => {
     return await repos.list(false);
   } catch (e) {
     return [];
+  }
+});
+
+/* Models page — switch inference tiers from the panel.
+
+   prov-list returns providers.listLocal(), which carries ONLY name / model /
+   enabled / position. API keys never cross this boundary, so the renderer
+   (and anything it logs) can't see them. prov-set accepts a deliberately
+   narrow op shape: exactly one of {name,enabled} / {name,use} / {ollama} /
+   {seed}. Anything else is rejected rather than passed through. */
+ipcMain.handle("prov-list", () => {
+  try { return providers.listLocal(); } catch (e) { return { missing: true, entries: [], ollama: { enabled: true, model: "" } }; }
+});
+ipcMain.handle("prov-set", (_e, op) => {
+  try {
+    if (!op || typeof op !== "object") return { ok: false, error: "bad op" };
+    if (typeof op.seed === "boolean") return providers.seedLocal();
+    if (typeof op.ollama === "boolean") return providers.setOllama(op.ollama);
+    if (typeof op.name === "string" && op.name) {
+      if (op.use === true) return providers.moveToFront(op.name);
+      if (typeof op.enabled === "boolean") return providers.setEnabled(op.name, op.enabled);
+    }
+    return { ok: false, error: "unrecognised op" };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
   }
 });
 

@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld("notch", {
   shotsList: () => ipcRenderer.invoke("shots-list"),
   shotsOpen: (p) => ipcRenderer.send("shots-open", p),
   shotsSend: (p) => ipcRenderer.send("shots-send", p),
+  // Inference providers (Models page) — list never carries API keys
+  provList: () => ipcRenderer.invoke("prov-list"),
+  provSet: (op) => ipcRenderer.invoke("prov-set", op),
   // Drag-drop onto the notch (#9) — File.path is gone in Electron 45,
   // webUtils.getPathForFile is the only way back to a real path.
   getPathForFile: (file) => webUtils.getPathForFile(file),

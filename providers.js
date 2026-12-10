@@ -229,6 +229,18 @@ function setOllama(on) {
   };
 }
 
+/* Explicit "start from the example" — the panel's add button. Writes the
+   seeded copy only when there is no file yet, so it can never clobber
+   keys the user already filled in. */
+function seedLocal() {
+  const existed = !!normalizeLocal();
+  const n = ensureLocal();
+  if (!existed) persistLocal(n);
+  log(existed ? "seed requested but providers.local.json already exists"
+              : "providers.local.json created from example (panel)");
+  return { ok: true, created: !existed, existed, ...listLocal() };
+}
+
 /* ---------- OpenAI-compatible dialect (shared by Tier 2 and Tier 3) ---------- */
 
 function classify(status, err) {
@@ -409,7 +421,7 @@ function reset() { lastResult = null; }
 module.exports = {
   route, chat, classify, offlineReply, status, probe, last, reset,
   loadProviders, loadOllama, safeOffline,
-  listLocal, setEnabled, moveToFront, setOllama,
+  listLocal, setEnabled, moveToFront, setOllama, seedLocal,
   _setLog: (fn) => { logFn = fn || null; },
   _setFetch: (fn) => { fetchImpl = fn || null; },
   _setConfig: (obj) => { configOverride = obj || null; },

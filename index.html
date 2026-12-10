@@ -45,6 +45,7 @@
           <button class="pg-tab active" data-page="sessions">Sessions</button>
           <button class="pg-tab" data-page="music">Music</button>
           <button class="pg-tab" data-page="chat">WhatsApp</button>
+          <button class="pg-tab" data-page="models">Models</button>
         </div>
 
         <!-- page 1 : dashboard — minimal sub panels -->
@@ -210,10 +211,45 @@
           </div>
         </div>
 
+        <!-- page 4 : inference providers — switch tiers without leaving the notch -->
+        <div id="page-models" class="page">
+          <div class="card" id="prov-t2-card">
+            <div class="card-head">
+              <span class="card-title">Tier 2 · cloud</span>
+              <span class="card-meta" id="prov-t2-count">—</span>
+            </div>
+            <div id="prov-list"><div class="empty">loading…</div></div>
+            <div id="prov-add-row">
+              <button id="prov-seed" class="pill-btn ghost">＋ add from example</button>
+            </div>
+            <div class="nt-cap">order = priority · first is tried first · keys stay in providers.local.json</div>
+          </div>
+
+          <div class="card" id="prov-t3-card">
+            <div class="card-head">
+              <span class="card-title">Tier 3 · local Ollama</span>
+              <span class="card-meta" id="prov-t3-state">—</span>
+            </div>
+            <div id="prov-t3-row">
+              <span id="prov-t3-model">—</span>
+              <button id="prov-t3-toggle" class="toggle" aria-pressed="true" title="enable Tier 3"><i></i></button>
+            </div>
+          </div>
+
+          <div class="card" id="prov-t4-card">
+            <div class="card-head">
+              <span class="card-title">Tier 4 · offline</span>
+              <span class="card-meta">always</span>
+            </div>
+            <div id="prov-t4-row">deterministic reply from cached queue / digest / watchdog state · no I/O</div>
+          </div>
+        </div>
+
         <div id="page-dots">
           <i class="pg-dot active" data-page="sessions" title="Sessions"></i>
           <i class="pg-dot" data-page="music" title="Music"></i>
           <i class="pg-dot" data-page="chat" title="WhatsApp"></i>
+          <i class="pg-dot" data-page="models" title="Models"></i>
         </div>
 
         <!-- cat animation strip — bottom of the panel -->

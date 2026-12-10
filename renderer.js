@@ -226,7 +226,7 @@ function applyLayout() {
 
 /* ---------- pages (sessions / music) ---------- */
 
-const PAGES = ["sessions", "music", "chat"];
+const PAGES = ["sessions", "music", "chat", "models"];
 let page = "sessions";
 try { const p = localStorage.getItem("page"); if (PAGES.includes(p)) page = p; } catch {}
 
@@ -240,6 +240,7 @@ function setPage(p) {
   PAGES.forEach((k) => $("page-" + k).classList.toggle("active", k === p));
   restoreSub(p);
   if (p === "chat") refreshWaPage();
+  if (p === "models") loadProviders();   // re-read each open: chat may have changed it
   reportRects();
 }
 
@@ -546,6 +547,90 @@ async function loadShots() {
     grid.innerHTML = '<div class="empty">gallery unavailable</div>';
   }
 }
+
+/* ---------- Models page: switch inference tiers from the panel ----------
+
+   prov-list never carries API keys (main.js returns listLocal()'s
+   name/model/enabled only), so nothing here can leak one into the DOM or
+   a console line. Every action re-reads the list afterwards rather than
+   patching local state, so the panel always mirrors the file the router
+   will actually use on the next request. */
+
+let provData = null;
+
+function renderProviders() {
+  const list = $("prov-list");
+  if (!list || !provData) return;
+  const entries = provData.entries || [];
+  $("prov-t2-count").textContent = String(entries.length);
+
+  if (!entries.length) {
+    list.innerHTML = '<div class="empty">' +
+      (provData.missing ? "no providers.local.json yet" : "no Tier 2 entries") +
+      "</div>";
+  } else {
+    list.innerHTML = entries.map((p, i) => (
+      '<div class="prov-row' + (p.enabled ? " on" : "") + '" data-i="' + i + '">' +
+      '<span class="prov-pos">' + (i + 1) + "</span>" +
+      '<span class="prov-name" title="' + escapeAttr(p.name) + '">' + escapeHtml(p.name) + "</span>" +
+      '<span class="prov-model">' + escapeHtml(p.model || "") + "</span>" +
+      '<button class="prov-first" data-act="use" title="move to top">&#8593;</button>' +
+      '<button class="toggle' + (p.enabled ? " on" : "") + '" data-act="toggle" aria-pressed="' +
+        (!!p.enabled) + '" title="enable / disable"><i></i></button>' +
+      "</div>"
+    )).join("");
+  }
+
+  const o = provData.ollama || {};
+  const t3on = o.enabled !== false;
+  $("prov-t3-model").textContent = o.model || "—";
+  $("prov-t3-state").textContent = t3on ? "on" : "off";
+  const t3 = $("prov-t3-toggle");
+  t3.classList.toggle("on", t3on);
+  t3.setAttribute("aria-pressed", String(t3on));
+
+  // Nothing to toggle until the file exists — offer to create it instead.
+  $("prov-seed").style.display = entries.length ? "none" : "";
+}
+
+async function loadProviders() {
+  const list = $("prov-list");
+  if (!provData && list) list.innerHTML = '<div class="empty">loading…</div>';
+  try {
+    provData = await window.notch.provList();
+    renderProviders();
+  } catch (e) {
+    if (list) list.innerHTML = '<div class="empty">providers unavailable</div>';
+  }
+}
+
+async function provOp(op) {
+  try { await window.notch.provSet(op); } catch {}
+  try { provData = await window.notch.provList(); } catch {}
+  renderProviders();
+}
+
+$("prov-list").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-act]");
+  const row = e.target.closest(".prov-row");
+  if (!btn || !row) return;
+  e.stopPropagation();
+  const p = ((provData && provData.entries) || [])[Number(row.dataset.i)];
+  if (!p) return;
+  if (btn.dataset.act === "use") provOp({ name: p.name, use: true });
+  else provOp({ name: p.name, enabled: !p.enabled });
+});
+
+$("prov-t3-toggle").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const currentlyOn = !provData || !provData.ollama || provData.ollama.enabled !== false;
+  provOp({ ollama: !currentlyOn });
+});
+
+$("prov-seed").addEventListener("click", (e) => {
+  e.stopPropagation();
+  provOp({ seed: true });
+});
 
 $("wa-btn").addEventListener("click", (e) => {
   e.stopPropagation();
