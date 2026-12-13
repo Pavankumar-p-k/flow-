@@ -1,4 +1,4 @@
-"""Build the Agent Notch IEEE-style Word document (single-column, 10 pages).
+"""Build the Agent Notch IEEE-style Word document (single-column, 11 pages).
 
 Mirrors the section structure of
 COVID_19_Severity_of_Pneumonia_Analysis_Using_Chest_X_Rays.pdf:
@@ -13,6 +13,7 @@ import re
 from docx import Document
 from docx.shared import Pt, Mm, Inches, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
@@ -144,6 +145,47 @@ def item(doc, text, size=BODY_PT):
     return par
 
 
+# Single source of truth for figures: build_docx.py renders these into the
+# Word file and build_pdf.py imports the same dict, so a caption edited once
+# stays identical in both artefacts.
+FIGURES = {
+    "phases": {
+        "file": "fig-phases.png", "w": 6.2,
+        "cap": "Fig. 1. Five phases of the system design life cycle. Each "
+               "phase produces an artefact consumed by the next, and "
+               "evaluation results feed back into requirements hardening.",
+    },
+    "flow": {
+        "file": "fig-flow.png", "w": 4.0,
+        "cap": "Fig. 2. Message-handling algorithm. A bounded FIFO queue "
+               "with back-pressure, one-at-a-time execution, and "
+               "allow / always / reject gating for consequential actions.",
+    },
+    "chain": {
+        "file": "fig-chain.png", "w": 5.2,
+        "cap": "Fig. 3. Four-tier provider-agnostic fallback chain. A "
+               "failure at any tier advances the router and is logged "
+               "with its reason.",
+    },
+    "llm": {
+        "file": "fig-llm.png", "w": 6.2,
+        "cap": "Fig. 4. The transformer inference pipeline implemented "
+               "by every tier, and where each of the four tiers executes "
+               "it.",
+    },
+    "future": {
+        "file": "fig-future.png", "w": 6.2,
+        "cap": "Fig. 5. Future-scope roadmap across four horizons, with "
+               "the safety invariants that every future phase must "
+               "preserve.",
+    },
+}
+
+
+def fig_path(key):
+    return os.path.join(HERE, FIGURES[key]["file"])
+
+
 def figure(doc, path, width_in, caption):
     fp = doc.add_paragraph()
     fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -156,6 +198,97 @@ def figure(doc, path, width_in, caption):
     cap.paragraph_format.space_after = Pt(8)
     run(caption, cap, size=9.5, italic=True)
     return cap
+
+
+def _tbl_borders(tbl, sz=8):
+    """Booktabs look: heavy top/bottom rules, no verticals, no inner grid."""
+    tblPr = tbl._tbl.tblPr
+    for old in tblPr.findall(qn("w:tblBorders")):
+        tblPr.remove(old)
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement("w:" + edge)
+        if edge in ("top", "bottom"):
+            el.set(qn("w:val"), "single")
+            el.set(qn("w:sz"), str(sz))
+            el.set(qn("w:space"), "0")
+            el.set(qn("w:color"), "000000")
+        else:
+            el.set(qn("w:val"), "none")
+            el.set(qn("w:sz"), "0")
+            el.set(qn("w:space"), "0")
+            el.set(qn("w:color"), "auto")
+        borders.append(el)
+    tblPr.append(borders)
+
+
+def _row_rule(row, sz=6):
+    """Rule under a single row (used to close off the header)."""
+    for cell in row.cells:
+        tcPr = cell._tc.get_or_add_tcPr()
+        for old in tcPr.findall(qn("w:tcBorders")):
+            tcPr.remove(old)
+        b = OxmlElement("w:tcBorders")
+        bottom = OxmlElement("w:bottom")
+        bottom.set(qn("w:val"), "single")
+        bottom.set(qn("w:sz"), str(sz))
+        bottom.set(qn("w:space"), "0")
+        bottom.set(qn("w:color"), "000000")
+        b.append(bottom)
+        tcPr.append(b)
+
+
+def table(doc, label, title, headers, rows, widths_in, size=9.5):
+    """IEEE table: caption block above, booktabs rules, left-aligned text.
+
+    headers/rows are plain strings; markdown **bold** / *italic* is honoured
+    so tables match the surrounding prose.
+    """
+    cap = doc.add_paragraph()
+    cap.paragraph_format.space_before = Pt(9)
+    cap.paragraph_format.space_after = Pt(1)
+    cap.paragraph_format.keep_with_next = True
+    run(label, cap, size=size, bold=True)
+
+    cap2 = doc.add_paragraph()
+    cap2.paragraph_format.space_after = Pt(3)
+    cap2.paragraph_format.keep_with_next = True
+    run(title, cap2, size=size, bold=True)
+
+    t = doc.add_table(rows=1 + len(rows), cols=len(headers))
+    t.alignment = WD_TABLE_ALIGNMENT.LEFT
+    t.autofit = False
+    _tbl_borders(t)
+
+    for c, (h, w) in enumerate(zip(headers, widths_in)):
+        for r in range(1 + len(rows)):
+            t.cell(r, c).width = Inches(w)
+
+    for c, h in enumerate(headers):
+        cell = t.cell(0, c)
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        p = cell.paragraphs[0]
+        p.paragraph_format.space_before = Pt(2)
+        p.paragraph_format.space_after = Pt(2)
+        p.paragraph_format.line_spacing = 1.0
+        rich(p, h, size=size)
+        for r in p.runs:
+            r.font.bold = True
+    _row_rule(t.rows[0])
+
+    for ri, row in enumerate(rows, start=1):
+        for c, val in enumerate(row):
+            cell = t.cell(ri, c)
+            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            p = cell.paragraphs[0]
+            p.paragraph_format.space_before = Pt(1.5)
+            p.paragraph_format.space_after = Pt(1.5)
+            p.paragraph_format.line_spacing = 1.0
+            rich(p, str(val), size=size)
+
+    tail = doc.add_paragraph()
+    tail.paragraph_format.space_after = Pt(4)
+    return t
 
 
 def add_page_number_footer(section):
@@ -510,8 +643,9 @@ II_B = [
 III_INTRO = (
     "The results are grouped by evaluation instrument: the automated "
     "test suite (Section III-A), the controlled failure injections "
-    "(Section III-B), and the operational watchdog telemetry (Section "
-    "III-C). Every figure below is produced by a re-executable check; no "
+    "(Section III-B), the operational watchdog telemetry (Section "
+    "III-C), and the measured inference latency (Section III-D). Every "
+    "figure below is produced by a re-executable check; no "
     "number depends on a manual demonstration."
 )
 
@@ -595,6 +729,92 @@ III_C = [
     "recovery, confirming that restart does not corrupt queue state, "
     "whitelist rules, or the persisted news digest.",
 ]
+
+# ---- III-D: measured inference latency -------------------------------------
+III_D = [
+    "Sections III-A through III-C establish that each tier answers and "
+    "that the system recovers; this section reports **how fast** each "
+    "tier answers when it is the tier that answers. Latency was "
+    "measured by invoking the router and the deterministic tier "
+    "directly on the evaluation host, with no cloud endpoint "
+    "configured, so Tier 2 is reported as **not measured** rather than "
+    "estimated. A guessed figure would sit in the same table as a "
+    "measured one and be indistinguishable from it, which is the "
+    "failure mode this evaluation exists to prevent.",
+    "Table I gives the results. The deterministic tier completed in "
+    "**0 ms** over 50 consecutive invocations, because it performs no "
+    "I/O at all: it reads state already held in memory and formats a "
+    "string. Reaching that tier through the router, which adds the "
+    "configuration reads the pure function skips, cost **2 ms** on "
+    "average. The local Ollama tier answered in **72\u201381 ms** once its "
+    "model was resident but required **7\u2009958 ms** on the first "
+    "request of the session while weights were read from disk. That "
+    "two-order-of-magnitude cold-to-warm gap is the practical argument "
+    "for treating a slow tier as something to advance past rather than "
+    "wait on: the router grants Tier 3 a 45 s budget and moves on when "
+    "it expires, so a cold model delays the reply instead of "
+    "suspending it.",
+    "Table II places these properties beside a single-provider "
+    "assistant, which is the comparison the architecture was designed "
+    "to win. The distinction is not answer quality \u2014 no such claim "
+    "is made here \u2014 but what happens when the one place an answer "
+    "could come from stops working. Note the third row: falling back "
+    "**reduces** capability rather than expanding it, because Tiers "
+    "2\u20134 are text-only by construction and cannot emit an action, "
+    "a file, or a continue block. A fallback that silently gained the "
+    "authority to act on the host would convert an availability "
+    "mechanism into a privilege-escalation path; the design forecloses "
+    "that by making capability a property of the tier rather than of "
+    "the model currently selected.",
+    "Two further rows describe evidence rather than performance. The "
+    "tier that answered, and why the previous one did not, is written "
+    "to the debug log for the self-audit reader \u2014 the same record "
+    "that made Section III-B's injections diagnosable \u2014 and no API "
+    "key crosses the process boundary to the overlay at any point, so "
+    "the key surface of the system is the file that already holds it.",
+]
+
+III_D_T1 = (
+    "TABLE I",
+    "Measured inference latency on the evaluation host",
+    ["Path", "Result", "How measured"],
+    [
+        ["Tier 4 \u2014 deterministic reply", "**0 ms** avg, 0 ms max",
+         "50 consecutive runs; no I/O"],
+        ["Tier 4 \u2014 reached through the router", "**2 ms** avg",
+         "3 runs; includes configuration reads"],
+        ["Tier 3 \u2014 local model, warm", "**72\u201381 ms**",
+         "`qwen2.5-coder:3b`, runs 2 and 3"],
+        ["Tier 3 \u2014 local model, cold", "**7\u2009958 ms**",
+         "first run; weights loaded from disk"],
+        ["Tier 3 \u2014 latest live run", "**301 ms**",
+         "router invocation, no local config file"],
+        ["Tier 2 \u2014 cloud endpoint", "**not measured**",
+         "no API key present on the host"],
+    ],
+    [2.20, 1.55, 2.55],
+)
+
+III_D_T2 = (
+    "TABLE II",
+    "Behavioural comparison with a single-provider assistant",
+    ["Property", "Single-provider assistant", "This system"],
+    [
+        ["Cloud quota exhausted", "request fails",
+         "advances to the local tier"],
+        ["No network available", "no reply",
+         "local and deterministic tiers both reply"],
+        ["May the fallback act on files?", "depends on the model",
+         "**impossible** \u2014 Tiers 2\u20134 are text-only"],
+        ["Which tier answered", "not recorded",
+         "logged with tier, provider and reason"],
+        ["Behaviour while offline", "error string",
+         "substantive reply from cached state"],
+        ["API key exposure", "often in a tracked configuration",
+         "never returned across the IPC boundary"],
+    ],
+    [1.95, 2.10, 2.25],
+)
 
 # ---- IV. DISCUSSION -------------------------------------------------------
 IV_A = [
@@ -848,11 +1068,8 @@ def main():
     # --- II. MATERIAL AND METHODS ---------------------------------------
     heading(doc, "II", "Material and Methods")
     body(doc, II_INTRO)
-    figure(
-        doc, os.path.join(HERE, "fig-phases.png"), 6.2,
-        "Fig. 1. Five phases of the system design life cycle. Each phase "
-        "produces an artefact consumed by the next, and evaluation "
-        "results feed back into requirements hardening.")
+    figure(doc, fig_path("phases"), FIGURES["phases"]["w"],
+           FIGURES["phases"]["cap"])
     subheading(doc, "A", "Dataset")
     for para in II_A:
         body(doc, para)
@@ -860,23 +1077,14 @@ def main():
     for para in II_B:
         body(doc, para)
         if para.startswith("**Pipeline overview.**"):
-            figure(
-                doc, os.path.join(HERE, "fig-flow.png"), 4.0,
-                "Fig. 2. Message-handling algorithm. A bounded FIFO queue "
-                "with back-pressure, one-at-a-time execution, and "
-                "allow / always / reject gating for consequential actions.")
+            figure(doc, fig_path("flow"), FIGURES["flow"]["w"],
+                   FIGURES["flow"]["cap"])
         if para.startswith("**Provider-agnostic inference chain.**"):
-            figure(
-                doc, os.path.join(HERE, "fig-chain.png"), 5.6,
-                "Fig. 3. Four-tier provider-agnostic fallback chain. A "
-                "failure at any tier advances the router and is logged "
-                "with its reason.")
+            figure(doc, fig_path("chain"), FIGURES["chain"]["w"],
+                   FIGURES["chain"]["cap"])
         if para.startswith("**Language-model inference, explained.**"):
-            figure(
-                doc, os.path.join(HERE, "fig-llm.png"), 6.2,
-                "Fig. 4. The transformer inference pipeline implemented "
-                "by every tier, and where each of the four tiers executes "
-                "it.")
+            figure(doc, fig_path("llm"), FIGURES["llm"]["w"],
+                   FIGURES["llm"]["cap"])
 
     # --- III. RESULTS ---------------------------------------------------
     heading(doc, "III", "Results")
@@ -890,6 +1098,13 @@ def main():
     subheading(doc, "C", "Operational Reliability")
     for para in III_C:
         body(doc, para)
+    subheading(doc, "D", "Measured Inference Latency")
+    body(doc, III_D[0])
+    body(doc, III_D[1])
+    table(doc, *III_D_T1)
+    body(doc, III_D[2])
+    table(doc, *III_D_T2)
+    body(doc, III_D[3])
 
     # --- IV. DISCUSSION -------------------------------------------------
     heading(doc, "IV", "Discussion")
@@ -911,10 +1126,8 @@ def main():
     subheading(doc, "B", "Future Work")
     for para in V_B:
         body(doc, para)
-    figure(
-        doc, os.path.join(HERE, "fig-future.png"), 6.2,
-        "Fig. 5. Future-scope roadmap across four horizons, with the "
-        "safety invariants that every future phase must preserve.")
+    figure(doc, fig_path("future"), FIGURES["future"]["w"],
+           FIGURES["future"]["cap"])
 
     # --- REFERENCES -----------------------------------------------------
     heading(doc, "", "References")
