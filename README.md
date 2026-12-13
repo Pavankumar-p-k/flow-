@@ -330,7 +330,7 @@ agent-notch/
 │   ├── watchdog.ps1   # relaunch guard (scheduled task)
 │   ├── fullscreen-watch.ps1  # foreground-window heartbeat for auto-dim
 │   └── test-*.js      # 30 test files (+ test-continue, excluded)
-└── docs/              # README media (GIFs + screenshots)
+└── docs/              # README media (GIFs + screenshots) + comparison.md
 ```
 
 ---
