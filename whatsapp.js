@@ -267,6 +267,13 @@ let lastError = "";
 const handlers = { onStatus: null, onMessage: null, onQr: null };
 const outbox = [];
 let sending = false;
+// consecutive generic 500 closes without an "open" in between. 500 is Baileys'
+// fallback for *any* unmapped stream error, so a single one is a transport
+// hiccup (retry); only a persistent streak means the stored creds are junk.
+let badSessionStreak = 0;
+// single pending "wait for network" retry, so repeated connect() calls
+// (IPC + timer) can't stack parallel timers.
+let netRetryTimer = null;
 
 // ids of messages we transmitted, so our own chat echo is never treated
 // as an incoming command
@@ -354,8 +361,32 @@ function log(line) {
   } catch {}
 }
 
+/* After a resume or boot the NIC/DNS is often still coming up: the first
+   attempt then dies with ENOTFOUND web.whatsapp.com (see debug.log) and burns
+   a reconnect cycle. Poll until the WA endpoint resolves before opening a
+   socket. */
+async function networkReady() {
+  try {
+    await require("dns").promises.lookup("web.whatsapp.com");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function connect() {
   if (status === "connecting" || status === "open") return;
+  if (!(await networkReady())) {
+    if (!netRetryTimer) {
+      log("no network yet (web.whatsapp.com unresolved) — waiting 5s");
+      setStatus("closed", "waiting for network…");
+      netRetryTimer = setTimeout(() => {
+        netRetryTimer = null;
+        connect();
+      }, 5000);
+    }
+    return;
+  }
   setStatus("connecting");
   lastError = "";
   let baileys;
@@ -408,6 +439,7 @@ async function connect() {
       }
       if (u.connection === "open") {
         qrDataUrl = null;
+        badSessionStreak = 0;
         const me = sock && sock.user && sock.user.id ? sock.user.id : "";
         // "1234567890:xx@s.whatsapp.net" -> "1234567890@s.whatsapp.net"
         selfJid = me.split(":")[0] + "@s.whatsapp.net";
@@ -435,14 +467,33 @@ async function connect() {
           setStatus("closed", "WA rejected client version (405) — refreshing, retrying");
           log("405 -> version cache dropped, retrying in 3s");
           setTimeout(() => connect(), 3000);
-        } else if (code === DisconnectReason.loggedOut || code === 401 ||
-                   code === DisconnectReason.badSession || code === 500) {
-          // The session itself is dead: wipe creds so a fresh QR is issued.
+        } else if (code === DisconnectReason.loggedOut || code === 401) {
+          // ONLY an explicit log-out means the creds can never recover: wipe so
+          // a fresh QR is issued. (500/badSession used to live in this branch —
+          // Baileys maps every unmapped stream error, e.g. "ack" after a
+          // sleep/shutdown, to 500, which destroyed wa-auth on every restart
+          // and forced a re-scan. It now retries like 428/515.)
           await wipeAuth();
+          badSessionStreak = 0;
           qrDataUrl = null;
-          setStatus("closed", "session expired — pairing again");
+          setStatus("closed", "logged out — pairing again");
           setTimeout(() => connect(), 1500);
         } else {
+          if (code === 500) {
+            badSessionStreak += 1;
+            if (badSessionStreak >= 5) {
+              // persistent 500s with no successful open: the stored session
+              // really is junk — now it is safe to re-pair.
+              log("500 x" + badSessionStreak + " with no open — treating as dead session");
+              await wipeAuth();
+              badSessionStreak = 0;
+              qrDataUrl = null;
+              setStatus("closed", "session expired — pairing again");
+              setTimeout(() => connect(), 1500);
+              return;
+            }
+            log("500 (unmapped stream error) — keeping session, retry " + badSessionStreak + "/5");
+          }
           setStatus("closed", "disconnected (code " + code + ") — retrying");
           log("closed code " + code + " — retrying in 3s");
           setTimeout(() => connect(), 3000);
