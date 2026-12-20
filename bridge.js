@@ -21,6 +21,9 @@ const modelradar = require("./modelradar");
 const modelprobe = require("./modelprobe");
 const selfaudit = require("./selfaudit");
 const news = require("./news");
+// Phase 1A: /desk — Opensky local desktop commands. Inert until config.json
+// sets "deskControl": true (default OFF), see desktop.js header.
+const desk = require("./desktop");
 
 const SERVICE_FILE = path.join(os.homedir(), ".local", "state", "opencode", "service.json");
 const DEBUG = path.join(__dirname, "debug.log");
@@ -1136,6 +1139,24 @@ async function routeIncoming(raw, text, files) {
     return enqueue("screenshot", () => takeScreenshot(arg));
   }
 
+  // /desk <command> — Opensky built-in desktop command (open/scroll/click/
+  // type/press/label...). OFF unless config.json has "deskControl": true, so
+  // the branch is inert by default and rollback is a flag flip (Rule 1).
+  // Screenshots route to Notch's own capture: Opensky's headless capture is
+  // AMSI-blocked on this machine (see desktop.js header).
+  m = raw.match(/^\/\s*desk\b\s*(.*)$/i);
+  if (m) {
+    const arg = m[1].trim();
+    if (!desk.enabled()) {
+      return enqueue("desk", () => wa.send(
+        "\u{1F9EA} desk control is off \u2014 set \"deskControl\": true in config.json to enable it (set false to roll back)."));
+    }
+    if (/^(?:shot|screenshot|screen|capture)$/i.test(arg)) {
+      return enqueue("screenshot", () => takeScreenshot(""));
+    }
+    return enqueue("desk", () => runDeskFromChat(arg));
+  }
+
   // /ocr [region] — drag-select text, OCR it locally (Windows.Media.Ocr).
   // /ocr full|screen|all — OCR the whole current screen with no selection.
   m = raw.match(/^\/\s*ocr\b\s*(.*)$/i);
@@ -1455,6 +1476,19 @@ function spawnRetry(cmd, args, opts, tries = 2) {
   } catch (e) {
     log("spawn throw " + cmd + ": " + e.message);
     return null;
+  }
+}
+
+/* /desk — run one Opensky local command and push the reply into the chat.
+   desktop.js does the spawn/parse/audit; every failure mode comes back as a
+   readable reply instead of a throw, so the queue never trips over it. */
+async function runDeskFromChat(cmd) {
+  try {
+    const r = await desk.runDesk(cmd, { log });
+    await wa.send(r.reply);
+  } catch (e) {
+    log("desk crash: " + e.message);
+    try { await wa.send("\u26a0\ufe0f desk failed: " + e.message); } catch {}
   }
 }
 
