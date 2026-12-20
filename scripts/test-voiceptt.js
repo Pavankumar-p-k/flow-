@@ -146,6 +146,42 @@ function fakes(over) {
   ok(fs.existsSync(path.join(__dirname, "..", "voice-capture.html")), "capture window page exists");
   ok(fs.existsSync(path.join(__dirname, "..", "voice-preload.js")), "capture preload exists");
 
+  console.log("\n== 9. hotkey hardening: debounce + audible states + spoken first line ==");
+  const events = [];
+  let clock = 1000;
+  const toggle = voice.createToggle({
+    onStart: () => events.push("start"),
+    onStop: () => events.push("stop"),
+    log: (m) => events.push("log:" + m),
+    now: () => clock,
+  });
+  ok(toggle() === true && events[0] === "start", "first press starts recording");
+  clock += 100;
+  toggle();
+  ok(events.filter((e) => e === "start").length === 1 && events.some((e) => e.indexOf("debounce") >= 0),
+    "held-key repeat within 600ms ignored (the 14:03 spam bug)");
+  clock += 700;
+  ok(toggle() === false && events[events.length - 1] === "stop", "press after the gap stops recording");
+  clock += 700;
+  const badToggle = voice.createToggle({
+    onStart: () => { throw new Error("boom"); },
+    onStop: () => {},
+    log: (m) => events.push("log:" + m),
+    now: () => clock,
+  });
+  badToggle();
+  ok(events.some((e) => e.indexOf("boom") >= 0), "throwing handler isolated + logged");
+
+  ok(voice.firstLine("✓ Scroll down.\nscroll down (600)\nmore") === "✓ Scroll down.",
+    "engine reply spoken as first line only", JSON.stringify(voice.firstLine("✓ Scroll down.\nscroll down (600)")));
+  ok(voice.firstLine("  \n hi there ") === "hi there", "firstLine skips blank lines");
+  ok(voice.firstLine("") === "", "firstLine empty tolerated");
+
+  const voiceSrc9 = fs.readFileSync(path.join(__dirname, "..", "voice.js"), "utf8");
+  ok(voiceSrc9.indexOf('ipcMain.on("voice-state"') >= 0, "capture states are handled (were dropped)");
+  ok(voiceSrc9.indexOf("Microphone access is denied") >= 0, "mic denial is spoken aloud");
+  ok(voiceSrc9.indexOf("voice speak FAILED") >= 0, "reply speak failures reach the log");
+
   console.log("\n" + (fails === 0 ? "== ALL PASS ==" : "== " + fails + " FAIL =="));
   process.exit(fails === 0 ? 0 : 1);
 })().catch((e) => { console.error("UNCAUGHT", e); process.exit(1); });

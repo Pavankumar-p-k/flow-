@@ -83,6 +83,14 @@ function beep(kind, deps) {
   } catch { return false; }
 }
 
+/* Speak only the first line of an engine reply ("✓ Scroll down.\nscroll down
+   (600)…" becomes "✓ Scroll down.") — step listings sound like nonsense out
+   loud. Assistant replies are spoken in full (speak() truncates at 700). */
+function firstLine(text) {
+  const line = String(text == null ? "" : text).split("\n").map((s) => s.trim()).find(Boolean);
+  return line || "";
+}
+
 /* Route one transcript through the SAME seams the WhatsApp bridge already
    uses. deps: { desk, assistant, bridge, speak, log } — all injectable. */
 async function route(text, deps) {
@@ -94,7 +102,7 @@ async function route(text, deps) {
     const r = await deps.desk.runDesk(cmd);
     const reply = (r && r.reply) || ((r && r.ok) ? "done" : "desk failed");
     log("voice desk: " + cmd + " -> " + reply);
-    say(reply);
+    say(firstLine(reply) || reply);
     return { kind: "desk", cmd, reply, ok: !!(r && r.ok) };
   }
 
@@ -108,7 +116,7 @@ async function route(text, deps) {
       const r = await deps.desk.runDesk(text);
       const reply = (r && r.reply) || ((r && r.ok) ? "done" : "desk failed");
       log("voice local: " + text + " -> " + JSON.stringify(step));
-      say(reply);
+      say(firstLine(reply) || reply);
       return { kind: "local", step, reply, ok: !!(r && r.ok) };
     }
   }
@@ -175,6 +183,34 @@ function createController(deps) {
   return { onClip, isBusy: () => busy };
 }
 
+/* Debounced push-to-talk toggle. Windows RegisterHotKey auto-repeats while
+   a key is held (the log once showed 7 toggles in 700 ms), so presses closer
+   than minGapMs are ignored. Handlers and clock are injectable for tests;
+   a throwing handler never breaks the toggle. */
+function createToggle({ onStart, onStop, log, minGapMs = 600, now }) {
+  let on = false;
+  let last = -Infinity;
+  const clock = typeof now === "function" ? now : Date.now;
+  const fn = () => {
+    const t = clock();
+    if (t - last < minGapMs) {
+      if (log) log("VOICE toggle ignored (debounce: held-key repeat)");
+      return on;
+    }
+    last = t;
+    on = !on;
+    try {
+      if (on) onStart();
+      else onStop();
+    } catch (e) {
+      if (log) log("VOICE toggle err " + e.message);
+    }
+    return on;
+  };
+  fn.isOn = () => on;
+  return fn;
+}
+
 /* Electron wiring: hidden capture window + global hotkey. Only called by
    main.js when the flag is on, and the only place voice.js touches Electron —
    require() is lazy so plain-node tests never load it.
@@ -199,7 +235,14 @@ function start(deps) {
     // Built-in command fast path needs only the repo (commands.local), not
     // the whisper runtime — chat still reaches the assistant either way.
     opensky: osv.hasCommands(cfg) ? { localStep: (t) => osv.localStep(t, cfg) } : null,
-    speak: (t) => speak(t),
+    speak: (t) => {
+      const spoken = speak(t);
+      // A reply that failed to spawn must show up in the log, not vanish.
+      if (!spoken && String(t == null ? "" : t).trim()) {
+        log("voice speak FAILED (spawn error) for: " + String(t).slice(0, 60));
+      }
+      return spoken;
+    },
     log,
   });
   if (transcriber) {
@@ -215,6 +258,15 @@ function start(deps) {
       .catch((e) => log("voice clip err " + e.message));
   });
 
+  // Recorder states from the capture window. These were previously dropped
+  // on the floor — a denied mic or a dead recorder must be audible, not
+  // invisible (the reason a failed attempt looks like "nothing happened").
+  el.ipcMain.on("voice-state", (_e, s) => {
+    log("voice state: " + s);
+    if (s === "mic-denied") speak("Microphone access is denied. Allow microphone access for desktop apps in Windows settings.");
+    else if (s === "error") speak("Recording failed. Try again.");
+  });
+
   const cap = new el.BrowserWindow({
     show: false, width: 1, height: 1, skipTaskbar: true,
     webPreferences: {
@@ -226,16 +278,23 @@ function start(deps) {
   });
   cap.loadFile(path.join(__dirname, "voice-capture.html"));
 
-  let recording = false;
-  const ok = el.globalShortcut.register(HOTKEY, () => {
-    recording = !recording;
-    if (!cap.isDestroyed()) cap.webContents.send(recording ? "voice-start" : "voice-stop");
-    beep(recording ? "start" : "stop");
-    log(recording ? "VOICE recording (Ctrl+Alt+V to stop)" : "VOICE stop — transcribing");
+  const toggle = createToggle({
+    log,
+    onStart: () => {
+      if (!cap.isDestroyed()) cap.webContents.send("voice-start");
+      beep("start");
+      log("VOICE recording (Ctrl+Alt+V to stop)");
+    },
+    onStop: () => {
+      if (!cap.isDestroyed()) cap.webContents.send("voice-stop");
+      beep("stop");
+      log("VOICE stop — transcribing");
+    },
   });
+  const ok = el.globalShortcut.register(HOTKEY, toggle);
   log("VOICE shortcut Ctrl+Alt+V " + (ok ? "registered" : "ALREADY TAKEN"));
 
-  return { controller, capture: cap, isRecording: () => recording };
+  return { controller, capture: cap, isRecording: () => toggle.isOn() };
 }
 
 module.exports = {
@@ -243,10 +302,12 @@ module.exports = {
   MAX_CLIP_BYTES,
   enabled,
   deskCmdOf,
+  firstLine,
   speakScript,
   speak,
   beep,
   route,
   createController,
+  createToggle,
   start,
 };
