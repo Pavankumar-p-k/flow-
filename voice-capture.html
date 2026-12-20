@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- voice-capture.html — hidden window that records the laptop mic for the
+     push-to-talk toggle (Phase 1B). Never shown; no DOM beyond the script. -->
+<html>
+<head><meta charset="utf-8"><title>notch voice capture</title></head>
+<body>
+<script>
+"use strict";
+let media = null;   // MediaStream (released on every stop)
+let rec = null;     // MediaRecorder while hotkey is held "on"
+let chunks = [];
+
+async function start() {
+  if (rec) return;                      // already recording — ignore repeat
+  try {
+    media = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = [];
+    rec = new MediaRecorder(media, { mimeType: "audio/webm;codecs=opus" });
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onerror = () => window.voiceCap.sendState("error");
+    rec.start(250);                     // small timeslice so a crash keeps audio
+    window.voiceCap.sendState("recording");
+  } catch (e) {
+    window.voiceCap.sendState("mic-denied");   // mic consent denied at OS level
+  }
+}
+
+function stop() {
+  if (!rec) return;
+  const r = rec;
+  rec = null;
+  r.onstop = async () => {
+    try {
+      const blob = new Blob(chunks, { type: "audio/webm" });
+      chunks = [];
+      if (media) { media.getTracks().forEach((t) => t.stop()); media = null; }
+      const buf = await blob.arrayBuffer();
+      window.voiceCap.sendClip(buf);           // → main: voice-clip → transcribe
+      window.voiceCap.sendState("sent");
+    } catch (e) {
+      window.voiceCap.sendState("error");
+    }
+  };
+  try { r.stop(); } catch {}
+}
+
+window.voiceCap.onCmd({ start: start, stop: stop });
+</script>
+</body>
+</html>

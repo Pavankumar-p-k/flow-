@@ -1,0 +1,204 @@
+/* voice.js — Phase 1B: local push-to-talk voice control (Skydive parity).
+ *
+ * Ctrl+Alt+V toggles a hidden capture window (MediaRecorder, webm/opus) that
+ * records from the LAPTOP's own mic; the second press stops it and the clip is
+ * transcribed by the same local transcriber WhatsApp voice notes use
+ * (scripts/transcribe.py via whatsapp._transcribe), then routed:
+ *   "desk …"  → desktop.runDesk (the Phase 1A engine, real actions)
+ *   anything  → assistant.ask → bridge.runAction for each action
+ * and the reply is spoken back locally with Windows SAPI (plus a start/stop
+ * beep so you know the mic is live).
+ *
+ * Gated by config.voiceControl === true — default OFF, so the WhatsApp remote
+ * path and every hotkey behave exactly as before until the flag is flipped.
+ * Every side effect takes injected deps (spawn/transcribe/desk/assistant/
+ * bridge/speak/log/tmpDir) so scripts/test-voiceptt.js can drive the whole
+ * pipeline with fakes — no mic, no Electron, no Python in the test.
+ */
+"use strict";
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const HOTKEY = "CommandOrControl+Alt+V";
+const MAX_CLIP_BYTES = 25 * 1024 * 1024;   // ~2 min of opus is < 2 MB; hard cap
+const MAX_SPOKEN = 700;                    // chars SAPI speaks per reply
+
+/* The flag. Absent/false/off-by-default = nothing registers, nothing loads. */
+function enabled(cfg) {
+  return !!(cfg && cfg.voiceControl === true);
+}
+
+/* "desk open downloads" → "open downloads"; "DESK label hi" → "label hi";
+   "desk" alone → ""; anything that is not the prefix → null. */
+function deskCmdOf(text) {
+  const m = /^\s*desk\b[\s:,-]*(.*)$/i.exec(String(text == null ? "" : text));
+  return m ? m[1].trim() : null;
+}
+
+/* Windows SAPI speak script. The text sits in a single-quoted PowerShell
+   literal (only ' needs doubling) and newlines collapse so the one-liner
+   holds — this is the escaping the test locks down. */
+function speakScript(text) {
+  const t = String(text == null ? "" : text).replace(/\s+/g, " ").trim().slice(0, MAX_SPOKEN);
+  if (!t) return "";
+  return "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('" +
+    t.replace(/'/g, "''") + "')";
+}
+
+/* Speak text locally. spawn is injected in tests; detached+ignore so a slow
+   TTS never blocks the pipeline. Returns false when there is nothing to say. */
+function speak(text, deps) {
+  const script = speakScript(text);
+  if (!script) return false;
+  const sp = (deps && deps.spawn) || spawn;
+  try {
+    sp("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, stdio: "ignore", detached: true });
+    return true;
+  } catch { return false; }
+}
+
+/* Short start/stop chirp so the user knows the mic state without looking.
+   Same escape discipline as speak() (no user text involved, but same path). */
+function beep(kind, deps) {
+  const sound = kind === "stop" ? "Asterisk" : "Exclamation";
+  const sp = (deps && deps.spawn) || spawn;
+  try {
+    sp("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "[System.Media.SystemSounds]::" + sound + ".Play();"],
+      { windowsHide: true, stdio: "ignore", detached: true });
+    return true;
+  } catch { return false; }
+}
+
+/* Route one transcript through the SAME seams the WhatsApp bridge already
+   uses. deps: { desk, assistant, bridge, speak, log } — all injectable. */
+async function route(text, deps) {
+  const say = typeof deps.speak === "function" ? deps.speak : () => false;
+  const log = typeof deps.log === "function" ? deps.log : () => {};
+
+  const cmd = deskCmdOf(text);
+  if (cmd !== null) {
+    const r = await deps.desk.runDesk(cmd);
+    const reply = (r && r.reply) || ((r && r.ok) ? "done" : "desk failed");
+    log("voice desk: " + cmd + " -> " + reply);
+    say(reply);
+    return { kind: "desk", cmd, reply, ok: !!(r && r.ok) };
+  }
+
+  const r = await deps.assistant.ask(text);
+  const reply = (r && r.reply) || "";
+  const actions = (r && Array.isArray(r.actions)) ? r.actions : [];
+  let ran = 0;
+  for (const a of actions) {
+    try { if (deps.bridge.runAction(a)) ran++; } catch { /* one bad action must not kill the rest */ }
+  }
+  log("voice ask -> " + actions.length + " action(s), ran " + ran);
+  if (reply) say(reply);
+  return { kind: "ask", reply, actions: actions.length, ran };
+}
+
+/* Transcribe one recorded clip (bytes) and route it. deps adds
+   { transcribe, tmpDir } on top of route()'s. The temp webm is always
+   unlinked, even when transcription throws. */
+function createController(deps) {
+  let busy = false;
+
+  async function onClip(buf) {
+    if (busy) return { ok: false, reason: "busy" };
+    busy = true;
+    try {
+      const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
+      if (!bytes.length) return { ok: false, reason: "empty" };
+      if (bytes.length > MAX_CLIP_BYTES) return { ok: false, reason: "too-large" };
+
+      const file = path.join(deps.tmpDir || os.tmpdir(),
+        "notch-voice-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + ".webm");
+      fs.writeFileSync(file, bytes);
+
+      let text = "";
+      try {
+        text = String((await deps.transcribe(file)) || "").trim();
+      } finally {
+        try { fs.unlinkSync(file); } catch {}
+      }
+
+      if (!text) {
+        const reply = "didn't catch that";
+        if (typeof deps.speak === "function") deps.speak(reply);
+        return { ok: false, text: "", reply };
+      }
+      const r = await route(text, deps);
+      return Object.assign({ ok: true, text }, r);
+    } catch (e) {
+      return { ok: false, reason: "error", error: String((e && e.message) || e) };
+    } finally {
+      busy = false;
+    }
+  }
+
+  return { onClip, isBusy: () => busy };
+}
+
+/* Electron wiring: hidden capture window + global hotkey. Only called by
+   main.js when the flag is on, and the only place voice.js touches Electron —
+   require() is lazy so plain-node tests never load it.
+   deps: { ilog, electron? } */
+function start(deps) {
+  const el = deps.electron || require("electron");
+  const log = typeof deps.ilog === "function" ? deps.ilog : () => {};
+
+  const wa = require("./whatsapp");
+  const controller = createController({
+    transcribe: (p) => wa._transcribe(p),
+    desk: require("./desktop"),
+    assistant: require("./assistant"),
+    bridge: require("./bridge"),
+    speak: (t) => speak(t),
+    log,
+  });
+
+  el.ipcMain.on("voice-clip", (_e, buf) => {
+    controller.onClip(buf)
+      .then((r) => log("voice clip -> " + JSON.stringify(r)))
+      .catch((e) => log("voice clip err " + e.message));
+  });
+
+  const cap = new el.BrowserWindow({
+    show: false, width: 1, height: 1, skipTaskbar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "voice-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  cap.loadFile(path.join(__dirname, "voice-capture.html"));
+
+  let recording = false;
+  const ok = el.globalShortcut.register(HOTKEY, () => {
+    recording = !recording;
+    if (!cap.isDestroyed()) cap.webContents.send(recording ? "voice-start" : "voice-stop");
+    beep(recording ? "start" : "stop");
+    log(recording ? "VOICE recording (Ctrl+Alt+V to stop)" : "VOICE stop — transcribing");
+  });
+  log("VOICE shortcut Ctrl+Alt+V " + (ok ? "registered" : "ALREADY TAKEN"));
+
+  return { controller, capture: cap, isRecording: () => recording };
+}
+
+module.exports = {
+  HOTKEY,
+  MAX_CLIP_BYTES,
+  enabled,
+  deskCmdOf,
+  speakScript,
+  speak,
+  beep,
+  route,
+  createController,
+  start,
+};

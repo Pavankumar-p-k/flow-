@@ -1118,6 +1118,19 @@ app.whenReady().then(async () => {
     ilog("HIDE shortcut Ctrl+Alt+H " + (ok ? "registered" : "ALREADY TAKEN"));
   } catch (e) { ilog("HIDE shortcut err " + e.message); }
 
+  // Phase 1B — local push-to-talk voice control (Ctrl+Alt+V, laptop mic).
+  // Flag-gated: config.voiceControl must be true (default OFF), so with the
+  // flag off nothing registers, no window loads, and behavior is unchanged.
+  try {
+    const voice = require("./voice");
+    if (voice.enabled(loadConfig())) {
+      voice.start({ ilog });
+      ilog("VOICE control armed — Ctrl+Alt+V (local mic, flag voiceControl)");
+    } else {
+      ilog("VOICE control off (voiceControl flag not set)");
+    }
+  } catch (e) { ilog("VOICE init err " + e.message); }
+
   // WhatsApp bridge: OpenCode event stream → chat, replies → prompts
   if (config.whatsappEnabled !== false) {
     bridge.start({
