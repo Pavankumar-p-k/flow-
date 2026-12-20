@@ -1,19 +1,27 @@
 /* voice.js — Phase 1B: local push-to-talk voice control (Skydive parity).
  *
- * Ctrl+Alt+V toggles a hidden capture window (MediaRecorder, webm/opus) that
- * records from the LAPTOP's own mic; the second press stops it and the clip is
- * transcribed by the same local transcriber WhatsApp voice notes use
- * (scripts/transcribe.py via whatsapp._transcribe), then routed:
- *   "desk …"  → desktop.runDesk (the Phase 1A engine, real actions)
- *   anything  → assistant.ask → bridge.runAction for each action
+ * Ctrl+Alt+V toggles a hidden capture window that records the LAPTOP's own
+ * mic using Opensky's vendored PCM worklet (voice-pcm.js); the second press
+ * stops it and the clip is transcribed by Opensky's own local stack
+ * (opensky-voice.js -> whisper-server + ggml-base-q5_1, all on-device),
+ * then routed:
+ *   "desk …"           → desktop.runDesk (the Phase 1A engine, explicit)
+ *   built-in command   → desktop.runDesk via Opensky's commands.local()
+ *                        fast path (no model, no prefix — "scroll down"
+ *                        just runs, their sub-300 ms route)
+ *   anything else      → assistant.ask → bridge.runAction per action
  * and the reply is spoken back locally with Windows SAPI (plus a start/stop
  * beep so you know the mic is live).
  *
- * Gated by config.voiceControl === true — default OFF, so the WhatsApp remote
- * path and every hotkey behave exactly as before until the flag is flipped.
+ * Fallbacks keep Rule 1: if the Opensky repo clone or packaged runtime is
+ * missing, transcription falls back to the pre-existing scripts/transcribe.py
+ * path and routing falls back to prefix+ask only. Gated by
+ * config.voiceControl === true — default OFF, so the WhatsApp remote path
+ * and every hotkey behave exactly as before until the flag is flipped.
  * Every side effect takes injected deps (spawn/transcribe/desk/assistant/
- * bridge/speak/log/tmpDir) so scripts/test-voiceptt.js can drive the whole
- * pipeline with fakes — no mic, no Electron, no Python in the test.
+ * bridge/speak/log/tmpDir/opensky/pcmToWav) so scripts/test-voiceptt.js and
+ * scripts/test-openskyvoice.js can drive the whole pipeline with fakes — no
+ * mic, no Electron, no Python in the tests.
  */
 "use strict";
 
@@ -21,6 +29,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
+const osv = require("./opensky-voice");
 
 const HOTKEY = "CommandOrControl+Alt+V";
 const MAX_CLIP_BYTES = 25 * 1024 * 1024;   // ~2 min of opus is < 2 MB; hard cap
@@ -89,6 +98,21 @@ async function route(text, deps) {
     return { kind: "desk", cmd, reply, ok: !!(r && r.ok) };
   }
 
+  // Opensky fast path: a built-in command ("scroll down", "open downloads",
+  // "type hello"…) classified by their commands.local() runs on the desktop
+  // engine directly — no model, no "desk" prefix. Chat text falls through.
+  if (deps.opensky) {
+    let step = null;
+    try { step = deps.opensky.localStep(text); } catch {}
+    if (step) {
+      const r = await deps.desk.runDesk(text);
+      const reply = (r && r.reply) || ((r && r.ok) ? "done" : "desk failed");
+      log("voice local: " + text + " -> " + JSON.stringify(step));
+      say(reply);
+      return { kind: "local", step, reply, ok: !!(r && r.ok) };
+    }
+  }
+
   const r = await deps.assistant.ask(text);
   const reply = (r && r.reply) || "";
   const actions = (r && Array.isArray(r.actions)) ? r.actions : [];
@@ -101,9 +125,11 @@ async function route(text, deps) {
   return { kind: "ask", reply, actions: actions.length, ran };
 }
 
-/* Transcribe one recorded clip (bytes) and route it. deps adds
-   { transcribe, tmpDir } on top of route()'s. The temp webm is always
-   unlinked, even when transcription throws. */
+/* Transcribe one recorded clip and route it. Accepts either the capture
+   window's { pcm, rate } (PCM16 blocks — converted to WAV with Opensky's
+   wave()) or raw wav bytes (Buffer). deps adds { transcribe, tmpDir,
+   pcmToWav? } on top of route()'s. The temp wav is always unlinked, even
+   when transcription throws. */
 function createController(deps) {
   let busy = false;
 
@@ -111,12 +137,18 @@ function createController(deps) {
     if (busy) return { ok: false, reason: "busy" };
     busy = true;
     try {
-      const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
+      let bytes;
+      if (buf && typeof buf === "object" && !Buffer.isBuffer(buf) && buf.pcm) {
+        const toWav = deps.pcmToWav || ((pcm, rate) => osv.pcmToWav(pcm, rate));
+        bytes = toWav(buf.pcm, buf.rate);
+      } else {
+        bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
+      }
       if (!bytes.length) return { ok: false, reason: "empty" };
       if (bytes.length > MAX_CLIP_BYTES) return { ok: false, reason: "too-large" };
 
       const file = path.join(deps.tmpDir || os.tmpdir(),
-        "notch-voice-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + ".webm");
+        "notch-voice-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + ".wav");
       fs.writeFileSync(file, bytes);
 
       let text = "";
@@ -146,20 +178,36 @@ function createController(deps) {
 /* Electron wiring: hidden capture window + global hotkey. Only called by
    main.js when the flag is on, and the only place voice.js touches Electron —
    require() is lazy so plain-node tests never load it.
-   deps: { ilog, electron? } */
+   deps: { ilog, cfg?, electron? } */
 function start(deps) {
   const el = deps.electron || require("electron");
   const log = typeof deps.ilog === "function" ? deps.ilog : () => {};
+  const cfg = deps.cfg || {};
 
   const wa = require("./whatsapp");
+  // Prefer Opensky's local whisper (repo clone + packaged runtime); fall back
+  // to the pre-existing transcribe.py path when either half is missing.
+  const transcriber = osv.createTranscriber({ cfg });
   const controller = createController({
-    transcribe: (p) => wa._transcribe(p),
+    transcribe: transcriber
+      ? (file) => transcriber.transcribe(fs.readFileSync(file))
+      : (file) => wa._transcribe(file),
+    pcmToWav: (pcm, rate) => osv.pcmToWav(pcm, rate, cfg),
     desk: require("./desktop"),
     assistant: require("./assistant"),
     bridge: require("./bridge"),
+    // Built-in command fast path needs only the repo (commands.local), not
+    // the whisper runtime — chat still reaches the assistant either way.
+    opensky: osv.hasCommands(cfg) ? { localStep: (t) => osv.localStep(t, cfg) } : null,
     speak: (t) => speak(t),
     log,
   });
+  if (transcriber) {
+    transcriber.warm();
+    log("VOICE transcribe: Opensky local whisper (" + osv.runtimeDir(cfg) + ")");
+  } else {
+    log("VOICE transcribe: fallback scripts/transcribe.py (Opensky runtime not found)");
+  }
 
   el.ipcMain.on("voice-clip", (_e, buf) => {
     controller.onClip(buf)

@@ -1,24 +1,37 @@
 <!doctype html>
 <!-- voice-capture.html — hidden window that records the laptop mic for the
-     push-to-talk toggle (Phase 1B). Never shown; no DOM beyond the script. -->
+     push-to-talk toggle (Phase 1B). Capture is Opensky's own worklet
+     (voice-pcm.js, vendored from app/audio.js): 20 ms PCM16 blocks at the
+     AudioContext rate — the same blocks their Speech class feeds to
+     Whisper. Never shown; no DOM beyond the script. -->
 <html>
 <head><meta charset="utf-8"><title>notch voice capture</title></head>
 <body>
 <script>
 "use strict";
-let media = null;   // MediaStream (released on every stop)
-let rec = null;     // MediaRecorder while hotkey is held "on"
-let chunks = [];
+let ctx = null;      // AudioContext while recording (owns the mic)
+let stream = null;   // MediaStream from getUserMedia
+let node = null;     // Opensky PCM worklet
+let chunks = [];     // Uint8Array views of the PCM16 blocks
+let rate = 0;
 
 async function start() {
-  if (rec) return;                      // already recording — ignore repeat
+  if (ctx) return;                      // already recording — ignore repeat
   try {
-    media = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    ctx = new AudioContext();
+    rate = ctx.sampleRate;
+    await ctx.audioWorklet.addModule("voice-pcm.js");   // vendored Opensky worklet
+    const src = ctx.createMediaStreamSource(stream);
+    node = new AudioWorkletNode(ctx, "pcm");
     chunks = [];
-    rec = new MediaRecorder(media, { mimeType: "audio/webm;codecs=opus" });
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    rec.onerror = () => window.voiceCap.sendState("error");
-    rec.start(250);                     // small timeslice so a crash keeps audio
+    node.port.onmessage = (e) => chunks.push(new Uint8Array(e.data));
+    // Keep the audio clock running without playing the mic back.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    src.connect(node);
+    node.connect(mute);
+    mute.connect(ctx.destination);
     window.voiceCap.sendState("recording");
   } catch (e) {
     window.voiceCap.sendState("mic-denied");   // mic consent denied at OS level
@@ -26,22 +39,24 @@ async function start() {
 }
 
 function stop() {
-  if (!rec) return;
-  const r = rec;
-  rec = null;
-  r.onstop = async () => {
-    try {
-      const blob = new Blob(chunks, { type: "audio/webm" });
-      chunks = [];
-      if (media) { media.getTracks().forEach((t) => t.stop()); media = null; }
-      const buf = await blob.arrayBuffer();
-      window.voiceCap.sendClip(buf);           // → main: voice-clip → transcribe
-      window.voiceCap.sendState("sent");
-    } catch (e) {
-      window.voiceCap.sendState("error");
-    }
-  };
-  try { r.stop(); } catch {}
+  if (!ctx) return;
+  const c = ctx;
+  ctx = null;
+  try { if (node) node.disconnect(); } catch {}
+  try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { c.close(); } catch {}
+  node = null;
+  stream = null;
+  const total = chunks.reduce((n, b) => n + b.length, 0);
+  const pcm = new Uint8Array(total);
+  let off = 0;
+  for (const b of chunks) { pcm.set(b, off); off += b.length; }
+  chunks = [];
+  if (!total) { window.voiceCap.sendState("error"); return; }
+  // Raw PCM16 + the rate it was captured at; main wraps it with Opensky's
+  // wave() and hands it to their local Whisper (or transcribe.py fallback).
+  window.voiceCap.sendClip({ pcm: pcm.buffer, rate: rate });
+  window.voiceCap.sendState("sent");
 }
 
 window.voiceCap.onCmd({ start: start, stop: stop });

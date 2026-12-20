@@ -1124,7 +1124,7 @@ app.whenReady().then(async () => {
   try {
     const voice = require("./voice");
     if (voice.enabled(loadConfig())) {
-      voice.start({ ilog });
+      voice.start({ ilog, cfg: loadConfig() });
       ilog("VOICE control armed — Ctrl+Alt+V (local mic, flag voiceControl)");
     } else {
       ilog("VOICE control off (voiceControl flag not set)");
