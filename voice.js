@@ -9,7 +9,11 @@
  *   built-in command   → desktop.runDesk via Opensky's commands.local()
  *                        fast path (no model, no prefix — "scroll down"
  *                        just runs, their sub-300 ms route)
- *   anything else      → assistant.ask → bridge.runAction per action
+ *   anything else      → desk-session.js: Opensky's vision loop embedded
+ *                        in-process (model sees the screen, clicks/types,
+ *                        voice auto-approved — Skydive parity), falling
+ *                        back to assistant.ask when it can't run or
+ *                        answered without touching the screen
  * and the reply is spoken back locally with Windows SAPI (plus a start/stop
  * beep so you know the mic is live).
  *
@@ -30,6 +34,7 @@ const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const osv = require("./opensky-voice");
+const desk = require("./desk-session");
 
 const HOTKEY = "CommandOrControl+Alt+V";
 const MAX_CLIP_BYTES = 25 * 1024 * 1024;   // ~2 min of opus is < 2 MB; hard cap
@@ -119,6 +124,27 @@ async function route(text, deps) {
       say(firstLine(reply) || reply);
       return { kind: "local", step, reply, ok: !!(r && r.ok) };
     }
+  }
+
+  // Phase 1C: Opensky's vision loop embedded in-process (desk-session.js) —
+  // the model SEES the screen and clicks/types, voice auto-approved
+  // (Skydive parity). Falls through to the assistant when the session is
+  // unavailable, or when it answered "no" WITHOUT touching the screen
+  // (never after it acted — that would double-act through two engines).
+  if (deps.deskSession && deps.deskSession.available()) {
+    let vr = null;
+    try {
+      vr = await deps.deskSession.run(text, { origin: (deps && deps.origin) || "voice" });
+    } catch (e) {
+      log("voice vision threw: " + e.message);
+    }
+    if (vr && (vr.ok || vr.acted)) {
+      const reply = vr.text || vr.message || "";
+      log("voice vision -> ok=" + !!vr.ok + " acted=" + !!vr.acted);
+      if (reply) say(firstLine(reply));
+      return { kind: "vision", ok: !!vr.ok, acted: !!vr.acted, reply };
+    }
+    log("voice vision miss -> ask (" + ((vr && vr.message) || "session unavailable") + ")");
   }
 
   const r = await deps.assistant.ask(text);
@@ -224,6 +250,11 @@ function start(deps) {
   // Prefer Opensky's local whisper (repo clone + packaged runtime); fall back
   // to the pre-existing transcribe.py path when either half is missing.
   const transcriber = osv.createTranscriber({ cfg });
+  // Phase 1C: Opensky's vision loop embedded in-process. warm() logs
+  // "VISION ready …" or "VISION unavailable …" once; either way the route
+  // below keeps working (unavailable == previous assistant.ask behavior).
+  const deskSession = desk.createDeskSession({ cfg, log });
+  deskSession.warm();
   const controller = createController({
     transcribe: transcriber
       ? (file) => transcriber.transcribe(fs.readFileSync(file))
@@ -235,6 +266,7 @@ function start(deps) {
     // Built-in command fast path needs only the repo (commands.local), not
     // the whisper runtime — chat still reaches the assistant either way.
     opensky: osv.hasCommands(cfg) ? { localStep: (t) => osv.localStep(t, cfg) } : null,
+    deskSession,
     speak: (t) => {
       const spoken = speak(t);
       // A reply that failed to spawn must show up in the log, not vanish.
@@ -294,7 +326,7 @@ function start(deps) {
   const ok = el.globalShortcut.register(HOTKEY, toggle);
   log("VOICE shortcut Ctrl+Alt+V " + (ok ? "registered" : "ALREADY TAKEN"));
 
-  return { controller, capture: cap, isRecording: () => toggle.isOn() };
+  return { controller, capture: cap, deskSession, isRecording: () => toggle.isOn() };
 }
 
 module.exports = {
