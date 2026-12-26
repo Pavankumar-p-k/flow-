@@ -24,6 +24,10 @@ const news = require("./news");
 // Phase 1A: /desk — Opensky local desktop commands. Inert until config.json
 // sets "deskControl": true (default OFF), see desktop.js header.
 const desk = require("./desktop");
+// Phase 1C: the embedded vision brain's own OpenCode sessions. Their
+// session.execution.* events must NOT reach the WhatsApp "session
+// finished" ping — every voice command would ping the chat.
+const deskOpencode = require("./desk-opencode");
 
 const SERVICE_FILE = path.join(os.homedir(), ".local", "state", "opencode", "service.json");
 const DEBUG = path.join(__dirname, "debug.log");
@@ -1895,6 +1899,12 @@ async function handleEvent(ev) {
       if (!id || !state || !state.online || !wa) return;
       // The assistant's own runs already reply with their answer; no ping.
       if (id === assistant.sessionID) return;
+      // Phase 1C: the vision brain's sessions are app-internal too — a
+      // voice command would otherwise WhatsApp-ping once per turn (and
+      // risk rate limits). Registry covers this process; the title check
+      // covers sessions an external harness created (_e2e-desk.js).
+      if (typeof deskOpencode.isOurs === "function" && deskOpencode.isOurs(id)) return;
+      if (sessionTitle(id, state) === "Notch Desk Vision") return;
       if (!state.active || !state.active[id]) return;
       const ok = ev.type.endsWith("succeeded");
       if (wa) wa.send((ok ? "✅ " : "❌ ") + "session finished: " + sessionTitle(id, state));

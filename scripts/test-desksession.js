@@ -11,7 +11,9 @@
    opencode brain: desk-opencode.js prompt flattening + steps-to-tool_calls
    translation + session lifecycle against a scripted service, their REAL
    ChatCompletions driving the adapter end-to-end, and warm()'s brain
-   selection (auto/forced/missing -> ollama fallback). All fakes — no
+   selection (auto/forced/missing -> ollama fallback), the isOurs session
+   registry behind the WhatsApp ping fix, and bridge.js's guard wiring.
+   All fakes — no
    PowerShell, no Ollama, no Electron, no koffi, no network. */
 const fs = require("fs");
 const os = require("os");
@@ -380,12 +382,17 @@ function fakeWorld(onRun) {
   });
   ok(fx3.st.creates === 1, "iteration 2 reuses the session (no churn)", String(fx3.st.creates));
   ok(fx3.st.prompts[1].text === oc.MARKER, "continuation sends delta only", JSON.stringify(fx3.st.prompts[1].text));
+  const sidA = t3._sid();
+  ok(oc.isOurs(sidA), "live session registered as ours (isOurs)", String(sidA));
   await call(t3, { messages: visionMsgs("now scroll"), tools });
   ok(fx3.st.creates === 2, "a new ask gets a fresh session", String(fx3.st.creates));
   await drain();
   ok(fx3.st.deletes.length === 1, "the previous task's session is deleted", String(fx3.st.deletes.length));
   ok(fx3.st.prompts[2].text.indexOf("You are Opensky SYS") === 0, "fresh session receives system + protocol again");
+  const sidB = t3._sid();
+  ok(sidB !== sidA && oc.isOurs(sidB) && !oc.isOurs(sidA), "rotation re-registers: old forgotten, new is ours", sidA + " -> " + sidB);
   t3.close();
+  ok(!oc.isOurs(sidB), "close() forgets the session");
   fs.unlinkSync(svc3);
 
   const svc4 = fakeSvcFile("d");
@@ -558,6 +565,20 @@ function fakeWorld(onRun) {
 
   sOc.close();
   fs.unlinkSync(svcOk);
+
+  /* ---- 11. bridge.js never WhatsApp-pings vision sessions ---- */
+  console.log("\n== 11. bridge.js: vision sessions stay out of the WA ping ==");
+  ok(typeof oc.isOurs === "function", "desk-opencode exports isOurs");
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, "..", "bridge.js"), "utf8");
+  ok(bridgeSrc.indexOf('require("./desk-opencode")') >= 0, "bridge requires desk-opencode");
+  const guardIdx = bridgeSrc.indexOf("deskOpencode.isOurs(id)");
+  ok(guardIdx >= 0, "registry guard present in the execution handler");
+  ok(
+    bridgeSrc.indexOf('sessionTitle(id, state) === "Notch Desk Vision"') >= 0,
+    "title fallback guard present (external-process sessions)",
+  );
+  const sendIdx = bridgeSrc.indexOf('"session finished: "');
+  ok(sendIdx > guardIdx && guardIdx >= 0, "guards run BEFORE the wa.send ping", guardIdx + " < " + sendIdx);
 
   console.log("\n" + (fails === 0 ? "== ALL PASS ==" : "== " + fails + " FAIL =="));
   process.exit(fails === 0 ? 0 : 1);

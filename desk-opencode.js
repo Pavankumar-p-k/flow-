@@ -51,6 +51,17 @@ const STALL_MS = 30000;
 const MAX_MS = 85000;
 const MODEL_ERR = /\b(402|403|429)\b|free usage|quota|credit|model.{0,40}not.{0,12}(?:found|available)|no.{0,12}models/i;
 
+/* Session IDs this module created, in THIS process. bridge.js checks
+   isOurs() before its WhatsApp "session finished" ping: the vision
+   brain's turns are app-internal exactly like the assistant's own
+   sessions, and pinging once per voice command would spam the chat (and
+   risk WA rate limits). The title check there covers sessions created
+   by an external process (scripts/_e2e-desk.js) this registry never saw. */
+const ourSessions = new Set();
+function isOurs(id) {
+  return ourSessions.has(String(id));
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -302,6 +313,17 @@ function createOpencodeTransport({ model, serviceFile, fetchImpl, log, pollMs, s
     } catch {}
   }
 
+  /* Forget + best-effort delete the current session (rotation, 404,
+     close). Always paired with ourSessions so isOurs() stays truthful. */
+  function releaseSession() {
+    const old = sid;
+    sid = null;
+    if (old) {
+      ourSessions.delete(old);
+      dropSession(old);
+    }
+  }
+
   async function pin() {
     if (!sid) return;
     await api("POST", "/api/session/" + sid + "/model", { model: { providerID: "opencode", id: chain[chainIdx] } });
@@ -318,15 +340,12 @@ function createOpencodeTransport({ model, serviceFile, fetchImpl, log, pollMs, s
   /* One session per ask: the previous task's context is dropped (best
      effort DELETE) and the free model is pinned before the first prompt. */
   async function newSession() {
-    if (sid) {
-      const old = sid;
-      sid = null;
-      dropSession(old);
-    }
+    if (sid) releaseSession();
     const res = await api("POST", "/api/session", { title: "Notch Desk Vision", agent: "general" });
     const id = res.data && res.data.id;
     if (!id) throw Error("opencode session create returned no id");
     sid = id;
+    ourSessions.add(id);
     await pinSafe();
     logger("VISION brain: opencode/" + chain[chainIdx] + " session " + String(id).slice(0, 8));
     return id;
@@ -466,11 +485,7 @@ function createOpencodeTransport({ model, serviceFile, fetchImpl, log, pollMs, s
          the previous task's context never bleeds into this one; retries
          of the SAME ask keep the session they started with. */
       const useDelta = built.delta !== null && sid;
-      if (!useDelta && attempt === 0 && sid) {
-        const old = sid;
-        sid = null;
-        dropSession(old);
-      }
+      if (!useDelta && attempt === 0 && sid) releaseSession();
       const text = useDelta
           ? built.delta
           : [built.system, fn ? toolProtocol(fn) : "", built.prior, built.current]
@@ -506,7 +521,7 @@ function createOpencodeTransport({ model, serviceFile, fetchImpl, log, pollMs, s
       logger("VISION brain error: " + msg.slice(0, 200));
       /* Session vanished mid-ask: recreate and replay as a full prompt. */
       if (e && e.status === 404 && attempt < 2) {
-        sid = null;
+        releaseSession();
         return handle(url, init, attempt + 1);
       }
       const quota = (e && (e.status === 402 || e.status === 429)) || MODEL_ERR.test(msg);
@@ -523,11 +538,10 @@ function createOpencodeTransport({ model, serviceFile, fetchImpl, log, pollMs, s
   return {
     request: (url, init) => handle(url, init),
     close() {
-      const old = sid;
-      sid = null;
-      if (old) dropSession(old);
+      releaseSession();
     },
     _sid: () => sid,
+    _isOurs: (id) => isOurs(id),
     _model: () => chain[chainIdx],
   };
 }
@@ -555,6 +569,7 @@ module.exports = {
   DEFAULT_MODEL,
   FALLBACK_MODELS,
   MARKER,
+  isOurs,
   readService,
   available,
   buildPrompt,
