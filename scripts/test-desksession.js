@@ -580,7 +580,10 @@ function fakeWorld(onRun) {
   const guardIdx = bridgeSrc.indexOf("deskOpencode.isOurs(id)");
   ok(guardIdx >= 0, "registry guard present in the execution handler");
   ok(
-    bridgeSrc.indexOf('sessionTitle(id, state) === "Notch Desk Vision"') >= 0,
+    // Phase 3A broadened the exact "Notch Desk Vision" check to any
+    // Notch-prefixed title (the heyboss composer's "Notch HeyBoss"
+    // sessions are app-internal too) — same guard, wider net.
+    bridgeSrc.indexOf('/^Notch /.test(sessionTitle(id, state)') >= 0,
     "title fallback guard present (external-process sessions)",
   );
   const sendIdx = bridgeSrc.indexOf('"session finished: "');

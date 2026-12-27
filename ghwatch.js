@@ -3,7 +3,10 @@
    - newly opened pull requests
    - CI workflow runs that just finished (failures always, greens only as
      recovery after a failure)
-   Each finding = one WhatsApp line + a notch flash (onEvent type "gh").
+   Each finding = one WhatsApp line + a notch flash (onEvent type "gh"),
+   or — when Phase 3A heyboss is on — a structured event handed to the
+   onEvents seam, which composes ONE "Hey boss" digest instead (ghwatch
+   still flashes; the raw lines are the fallback if that seam throws).
    State lives in ghwatch-state.json, so a restart never re-announces old
    items (the first poll after (re)configuring is a silent baseline).
 
@@ -18,6 +21,7 @@ const INTERVAL_MS = 5 * 60 * 1000;
 
 let sendFn = null;    // async (text) => void  (WhatsApp outbox)
 let onEventFn = null; // (e) => void           (renderer notch flash)
+let onEventsFn = null; // Phase 3A: (evs) => handled? — heyboss digests
 let logFn = () => {};
 let timer = null;
 let state = null;     // { repo, issues:{n:title}, prs:{n:title}, lastRunId, lastRunFail }
@@ -63,6 +67,7 @@ async function tick() {
   ]);
 
   const out = [];
+  const evs = []; // Phase 3A: structured events for the heyboss composer
   const prevIssues = state.issues || {};
   const prevPrs = state.prs || {};
 
@@ -72,8 +77,11 @@ async function tick() {
     if (i.pull_request) continue;
     issueMap[i.number] = i.title;
     if (!(i.number in prevIssues)) {
-      out.push("🐙 " + state.repo + " new issue #" + i.number + " · " + i.title +
-        "\nby " + (i.user && i.user.login || "?") + " · " + i.html_url);
+      const line = "🐙 " + state.repo + " new issue #" + i.number + " · " + i.title +
+        "\nby " + (i.user && i.user.login || "?") + " · " + i.html_url;
+      out.push(line);
+      evs.push({ kind: "issue", urgent: false, text: line,
+        reply: { kind: "issue", repo: state.repo, number: i.number } });
     }
   }
 
@@ -81,9 +89,12 @@ async function tick() {
   for (const p of prs) {
     prMap[p.number] = p.title;
     if (!(p.number in prevPrs)) {
-      out.push("🔀 " + state.repo + " new PR #" + p.number + " · " + p.title +
+      const line = "🔀 " + state.repo + " new PR #" + p.number + " · " + p.title +
         " (" + ((p.head && p.head.ref) || "?") + " → " + ((p.base && p.base.ref) || "?") + ")" +
-        "\n" + p.html_url);
+        "\n" + p.html_url;
+      out.push(line);
+      evs.push({ kind: "pr", urgent: false, text: line,
+        reply: { kind: "pr", repo: state.repo, number: p.number } });
     }
   }
 
@@ -99,10 +110,14 @@ async function tick() {
     const name = r.name || r.display_title || "run";
     const branch = (r.head_branch ? " (" + r.head_branch + ")" : "");
     if (bad) {
-      out.push("❌ " + state.repo + " CI FAILED · " + name + branch + "\n" + r.html_url);
+      const line = "❌ " + state.repo + " CI FAILED · " + name + branch + "\n" + r.html_url;
+      out.push(line);
+      evs.push({ kind: "ci-fail", urgent: true, text: line, reply: null });
       fail = true;
     } else if (fail && r.conclusion === "success") {
-      out.push("✅ " + state.repo + " CI green again · " + name + branch + "\n" + r.html_url);
+      const line = "✅ " + state.repo + " CI green again · " + name + branch + "\n" + r.html_url;
+      out.push(line);
+      evs.push({ kind: "ci-green", urgent: false, text: line, reply: null });
       fail = false;
     } else if (r.conclusion === "success") {
       fail = false;
@@ -115,7 +130,17 @@ async function tick() {
   state.prs = prMap;
   save();
   if (out.length) logFn("ghwatch " + out.length + " announcement(s) for " + state.repo);
-  await announce(out);
+  // Phase 3A: when heyboss owns the events it returns true and sends ONE
+  // composed digest itself; false / no handler / a throwing handler all
+  // fall back to the raw announce below, so events are never lost.
+  let handled = false;
+  if (evs.length && typeof onEventsFn === "function") {
+    try { handled = !!onEventsFn(evs); } catch (e) { logFn("ghwatch onEvents err " + e.message); }
+  }
+  if (out.length) {
+    if (handled) flash();
+    else await announce(out);
+  }
   return out.length;
 }
 
@@ -196,6 +221,9 @@ async function handle(arg) {
 function start(deps) {
   sendFn = deps.send || null;
   onEventFn = deps.onEvent || null;
+  // Phase 3A: optional heyboss digest seam. Unset (or returning false)
+  // keeps the original one-line-per-finding announce.
+  onEventsFn = typeof deps.onEvents === "function" ? deps.onEvents : null;
   logFn = deps.log || (() => {});
   state = load();
   if (state && state.repo) { startTimer(); logFn("ghwatch resumed " + state.repo); }

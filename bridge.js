@@ -15,6 +15,9 @@ const assistant = require("./assistant");
 const providers = require("./providers");
 const { runPs } = require("./psrun");
 const ghwatch = require("./ghwatch");
+// Phase 3A: proactive "hey boss" digests (ghwatch events -> one composed
+// message) + reply-on-demand ("reply <n> <text>" -> gh CLI comment).
+const heyboss = require("./heyboss");
 const weather = require("./weather");
 // Tony pack (#1-3) + news pack (#4-5): sections of the 09:00 newspaper
 const modelradar = require("./modelradar");
@@ -462,6 +465,8 @@ const HELP = [
   "digest — the daily paper (auto: first laptop open of the day)",
   "digest at 18:00 — schedule instead · digest auto — back to first-open",
   "digest status — mode · sent today? · last send",
+  "heyboss on — proactive \"Hey boss\" digests of ghwatch events (off by default)",
+  "reply <n> <text> — post your reply to the GitHub item #n from a hey boss digest",
   "brief — 8-line short summary of the day (summary · tldr)",
   "links — numbered paper links · open <n> | hn | giants | all (browser tabs)",
   "system:  \"how many tabs are open\" · \"what app is in front\"",
@@ -1175,6 +1180,21 @@ async function routeIncoming(raw, text, files) {
   if (m) {
     const arg = m[1].trim();
     return enqueue("ghwatch", () => ghwatch.handle(arg));
+  }
+
+  // Phase 3A — reply-on-demand: "reply <n> <text>" posts the boss's answer
+  // to GitHub item #n from a hey boss digest (voice reaches the same
+  // executor via runReply). STRICTLY numbered, so free-form text that
+  // merely contains the word "reply" still reaches the assistant.
+  m = raw.match(/^\/?\s*reply\s+#?(\d+)\s+([\s\S]+)$/i);
+  if (m) {
+    return enqueue("reply", () => heyboss.handleReply(m[1] + " " + m[2]));
+  }
+
+  // heyboss [on|off|status] — proactive "Hey boss" digests (Phase 3A)
+  m = raw.match(/^\/?\s*heyboss\b\s*(.*)$/i);
+  if (m) {
+    return enqueue("heyboss", () => heyboss.handle(m[1]));
   }
 
   // weather [city] — current conditions + 4-day outlook (#feature 3).
@@ -1904,7 +1924,9 @@ async function handleEvent(ev) {
       // risk rate limits). Registry covers this process; the title check
       // covers sessions an external harness created (_e2e-desk.js).
       if (typeof deskOpencode.isOurs === "function" && deskOpencode.isOurs(id)) return;
-      if (sessionTitle(id, state) === "Notch Desk Vision") return;
+      // Phase 3A: the heyboss composer runs a background "Notch HeyBoss"
+      // session per digest — same story, one message per compose turn.
+      if (/^Notch /.test(sessionTitle(id, state) || "")) return;
       if (!state.active || !state.active[id]) return;
       const ok = ev.type.endsWith("succeeded");
       if (wa) wa.send((ok ? "✅ " : "❌ ") + "session finished: " + sessionTitle(id, state));
@@ -1924,8 +1946,20 @@ async function start(deps) {
   clip = deps.clipboard || null; // #7 — electron clipboard (optional in tests)
   regionFn = deps.region || null; // /screenshot region + /ocr drag-select (main.js)
   openUrl = deps.openUrl || null; // #11 — `open <n>` links (tests inject a capture)
-  // GitHub watcher: resumes ghwatch-state.json and starts polling if set
-  ghwatch.start({ send: (t) => wa.send(t), onEvent: (e) => { if (onEvent) try { onEvent(e); } catch {} }, log });
+  // GitHub watcher: resumes ghwatch-state.json and starts polling if set.
+  // Phase 3A: when heyboss is ON its onEvents seam takes the findings and
+  // composes ONE "Hey boss" digest (false = raw lines, exactly as before).
+  heyboss.start({ send: (t) => wa.send(t), log });
+  ghwatch.start({
+    send: (t) => wa.send(t),
+    onEvent: (e) => { if (onEvent) try { onEvent(e); } catch {} },
+    log,
+    onEvents: (evs) => {
+      if (!heyboss.enabled()) return false;
+      heyboss.push(evs);
+      return true;
+    },
+  });
   // Tony + news packs: no timers of their own — fmtDigest builds their
   // sections on demand; urgent pushes go through the same WhatsApp outbox.
   modelradar.start({ send: (t) => wa.send(t), log });
@@ -1999,7 +2033,18 @@ function stop() {
   if (remindTimer) { clearInterval(remindTimer); remindTimer = null; }
   if (digestTimer) { clearInterval(digestTimer); digestTimer = null; }
   try { ghwatch.stop(); } catch {}
+  try { heyboss.stop(); } catch {}
   try { if (abort) abort.abort(); } catch {}
 }
 
-module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd, offlineState, isProviderCmd };
+/* Phase 3A — voice seam for reply-on-demand: "reply <n> <text>" runs the
+   heyboss reply executor (WhatsApp's handleIncoming parses the same
+   pattern itself). Returns null for anything that is NOT a numbered
+   reply, so voice falls through to desk/vision/assistant untouched. */
+async function runReply(text) {
+  const m = String(text == null ? "" : text).match(/^\s*\/?\s*reply\s+#?(\d+)\s+([\s\S]+)$/i);
+  if (!m) return null;
+  return heyboss.handleReply(m[1] + " " + m[2]);
+}
+
+module.exports = { start, stop, handleIncoming, pending, pushPending, runAction, parseWhen, pumpDigest, digestCfg, isDnd, offlineState, isProviderCmd, runReply };

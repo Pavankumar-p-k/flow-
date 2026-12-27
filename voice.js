@@ -111,6 +111,20 @@ async function route(text, deps) {
     return { kind: "desk", cmd, reply, ok: !!(r && r.ok) };
   }
 
+  // Phase 3A: reply-on-demand — "reply 2 on it" posts the boss's answer to
+  // the GitHub item #n from the last hey boss digest (same executor the
+  // WhatsApp command uses). Strictly numbered: null = not a reply command,
+  // fall through to the desk/vision/assistant chain exactly as before.
+  if (deps.bridge && typeof deps.bridge.runReply === "function") {
+    const rr = await deps.bridge.runReply(text);
+    if (rr !== null && rr !== undefined) {
+      const reply = String(rr);
+      log("voice reply -> " + reply.slice(0, 100).replace(/\n/g, " "));
+      say(firstLine(reply) || reply);
+      return { kind: "reply", reply, ok: !/^⚠️/.test(reply) };
+    }
+  }
+
   // Opensky fast path: a built-in command ("scroll down", "open downloads",
   // "type hello"…) classified by their commands.local() runs on the desktop
   // engine directly — no model, no "desk" prefix. Chat text falls through.
