@@ -144,6 +144,12 @@ async function api(method, p, body) {
     method,
     headers: { Authorization: authHeader(), "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
+    /* Phase 2A: this fetch had NO bound — with the service half-dead
+       the 09:15 voice ask hung 64s before failover. REST only (no SSE
+       rides this function), and prompt POSTs/message GETs answer in
+       seconds, so a hard cap makes a dead brain fail fast instead of
+       stalling voice. brain-watch.js revives the service meanwhile. */
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error("HTTP " + res.status + " " + (await res.text()).slice(0, 200));
   const ct = res.headers.get("content-type") || "";

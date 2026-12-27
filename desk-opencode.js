@@ -558,7 +558,21 @@ function makeGatewayClass(ChatCompletions, transport) {
     static label = "OpenCode";
     static rate = 16000;
     constructor(key, callbacks) {
-      super(key, callbacks, request);
+      /* Phase 2A: neutralize Opensky's think-phase input monitor.
+         Their arm() samples the cursor every 100ms while the model
+         decides and halts the run on ~10px of movement — at 09:15 it
+         fired 1.2s after the hotkey, as the hand returned to the
+         mouse, killing every voice command before it acted ("Paused ·
+         You took control"). The client copies callbacks with
+         Object.assign(this, callbacks), so handing it a COPY with a
+         no-op arm leaves their own object untouched: thinking is never
+         interrupted, while the runner's action-phase guard still runs
+         — the run yields the moment the AI actually clicks or types. */
+      const cbs =
+        callbacks && typeof callbacks === "object"
+          ? Object.assign({}, callbacks, { arm: () => {} })
+          : callbacks;
+      super(key, cbs, request);
       this.endpoint = "http://opencode.local/v1/chat/completions";
     }
   };

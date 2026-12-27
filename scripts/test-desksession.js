@@ -478,6 +478,7 @@ function fakeWorld(onRun) {
     const transport = oc.createOpencodeTransport({ serviceFile: svcC, fetchImpl: fxC.fetchImpl, pollMs: 5 });
     const Gateway = oc.makeGatewayClass(ChatCompletions, transport);
     const seen = { acts: [], done: [], status: [], err: null };
+    let armed = 0;
     const cbs = {
       provider: "custom",
       model: "mimo-v2.6-flash-free",
@@ -494,7 +495,9 @@ function fakeWorld(onRun) {
       error: (m) => {
         seen.err = m;
       },
-      arm: () => {},
+      arm: () => {
+        armed++;
+      },
       cancel: () => {},
     };
     const client = new Gateway("", cbs);
@@ -509,6 +512,9 @@ function fakeWorld(onRun) {
     ok(fxC.st.creates === 1 && fxC.st.prompts.length === 2, "one session, two turns", fxC.st.creates + "/" + fxC.st.prompts.length);
     ok(fxC.st.prompts[1].text === oc.MARKER, "their iteration marker flowed as the delta");
     ok(seen.status.indexOf("Looking\u2026") >= 0, "their status callbacks still fire", seen.status.join("|"));
+    ok(armed === 0, "think-phase monitor never armed during a real run");
+    cbs.arm();
+    ok(armed === 1, "callbacks copied, not mutated (their object keeps the real arm)");
     client.close();
     await drain();
     fs.unlinkSync(svcC);

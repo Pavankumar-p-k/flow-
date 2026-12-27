@@ -18,6 +18,8 @@ const providers = require("./providers");   // Models page: tier switching
 const { runPs } = require("./psrun");
 const weather = require("./weather");
 const INTRO = require("./intro/intro.config");   // one config: clips + timings
+// Phase 2A: keep the OpenCode service (the brain) alive — probe + respawn.
+const brainWatch = require("./brain-watch");
 
 // Dexter's nub is 96x28 r12; the window adds room for the shoulder flares
 // and the idle glow (0 10px 34px), which would otherwise be clipped.
@@ -135,6 +137,9 @@ async function poll() {
     try {
       fs.appendFileSync(path.join(APP_DIR, "debug.log"), new Date().toISOString() + " POLL_ERR " + state.error + "\n");
     } catch {}
+    // Phase 2A: a failed poll usually means the brain died — ask the
+    // watchdog to revive it (cooldown-guarded, never blocks the poll).
+    Promise.resolve(brainWatch.kick({ log: ilog })).catch(() => {});
   }
   lastState = state;
 
@@ -1117,6 +1122,12 @@ app.whenReady().then(async () => {
     const ok = globalShortcut.register("CommandOrControl+Alt+H", () => toggleHide());
     ilog("HIDE shortcut Ctrl+Alt+H " + (ok ? "registered" : "ALREADY TAKEN"));
   } catch (e) { ilog("HIDE shortcut err " + e.message); }
+
+  // Phase 2A — the brain must never stay dead: probe the OpenCode
+  // service now and every 30s, respawning `opencode serve --service`
+  // when it dies (sleep, crash, update). poll() also kicks on failure.
+  brainWatch.start({ log: ilog });
+  ilog("BRAIN watchdog armed (probe " + brainWatch.CHECK_MS / 1000 + "s, respawn on failure)");
 
   // Phase 1B — local push-to-talk voice control (Ctrl+Alt+V, laptop mic).
   // Flag-gated: config.voiceControl must be true (default OFF), so with the
