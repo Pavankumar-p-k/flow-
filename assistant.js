@@ -518,6 +518,17 @@ async function askOnce(userText, retried, inFiles) {
         if (raced.kind === "failed") { outcome = "failed"; break; }
         if (raced.kind === "idle") { outcome = "idle"; break; }
       }
+      // Compaction counts as activity. Opencode rewrites a huge thread
+      // before the model sees it: the compaction message lands right after
+      // the prompt but does NOT grow while the engine works (70s+ on the
+      // long-lived assistant session), so without this the 60s stall
+      // detector interrupts it — and the NEXT prompt re-triggers
+      // compaction from scratch, deadlocking every ask into "All model
+      // tiers unreachable" (seen 2026-12-27). The 480s hard cap still
+      // bounds the turn, so a genuinely hung compaction can't live forever.
+      if (list.some((m) => m.type === "compaction" && (m.time?.created || 0) >= startedAt)) {
+        lastChange = Date.now();
+      }
       // Nothing at all changed for a long while → the turn is truly stuck.
       if (Date.now() - lastChange > STALL_MS) { outcome = lastText ? "stalled" : "stuck"; break; }
     }
