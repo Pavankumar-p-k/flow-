@@ -255,10 +255,19 @@ function start(deps) {
   // below keeps working (unavailable == previous assistant.ask behavior).
   const deskSession = desk.createDeskSession({ cfg, log });
   deskSession.warm();
+  // Phase 2B: the ear — AssemblyAI cloud STT first (key lives in
+  // providers.local.json), local whisper fallback on ANY cloud failure.
+  // cfg.voiceStt === "whisper" forces today's local-only path; with no
+  // key createEar() IS the local function, so behavior never changes
+  // silently. The brain (OpenCode free models) only ever sees text.
+  const stt = require("./stt-assemblyai");
+  const localTranscribe = transcriber
+    ? (file) => transcriber.transcribe(fs.readFileSync(file))
+    : (file) => wa._transcribe(file);
+  const ear = cfg.voiceStt === "whisper" ? localTranscribe : stt.createEar({ local: localTranscribe, log });
+  const cloudEar = ear !== localTranscribe;
   const controller = createController({
-    transcribe: transcriber
-      ? (file) => transcriber.transcribe(fs.readFileSync(file))
-      : (file) => wa._transcribe(file),
+    transcribe: ear,
     pcmToWav: (pcm, rate) => osv.pcmToWav(pcm, rate, cfg),
     desk: require("./desktop"),
     assistant: require("./assistant"),
@@ -277,6 +286,7 @@ function start(deps) {
     },
     log,
   });
+  if (cloudEar) log("VOICE transcribe: AssemblyAI cloud ear (local whisper fallback)");
   if (transcriber) {
     transcriber.warm();
     log("VOICE transcribe: Opensky local whisper (" + osv.runtimeDir(cfg) + ")");
